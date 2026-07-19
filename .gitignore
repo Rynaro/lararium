@@ -1,0 +1,19 @@
+# Python build artifacts
+__pycache__/
+*.pyc
+*.pyo
+
+# Secrets / machine-local config (never publish)
+.mcp.json
+eidolons.mcp.lock
+.claude/settings.local.json
+
+# Internal process + tooling state (not product, not methodology source)
+.spectra/
+.atlas/
+
+# Runtime output the installer creates
+*.lararium-backup.*
+
+# Machine-local generated cache pointer (regenerates locally; not portable source)
+/.eidolons/harness/manifest.json

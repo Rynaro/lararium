@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lararium"
+version = "0.0.1"
+description = "A guilt-free tamagotchi-like companion for Claude Code."
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+dependencies = []  # the engine is stdlib-only, by design
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+packages = ["lararium"]
