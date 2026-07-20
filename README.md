@@ -26,6 +26,10 @@ It follows one absolute rule:
 
 The pet now has a **gentle sense of time within a session**. An internal clock (`presence`) grows with every moment you spend together, and the pet's ambient mood gets a little warmer and cozier as you stay present (`session_warmth`). Both only ever grow, never decay — a gap just pauses the clock. Moods now blend context and history too, so an idle moment at hour three reads different from hour one. At `/lar.pet`, you'll see a warm "lately —" line remembering the last few shared moments. Still zero guilt, zero pressure, zero obligations.
 
+## What's new in v1.7
+
+Your companion now has a stable identity. As you grow together, the pet crystallizes into *who it is becoming* — a familiar friend whose form reflects your shared history. Pull `/lar.scene` at natural session boundaries (arriving, wrapping up, waiting through a long run) for a warm moment that witnesses the bond. The identity is purely you, purely decorative, purely *theirs* — it shapes nothing but the flavor of a scene you may open or ignore forever. Still zero numbers, zero guilt, zero demands.
+
 ## Install
 
 **Prerequisites:** `jq`, `python3` (3.8+), and Claude Code (v2.1+).
@@ -54,6 +58,7 @@ Every command is **optional** and penalty-free to ignore forever. `/lar.mute` is
 | `/lar.feed` | Give a little snack — instant warm micro-moment, cosmetic points accrue silently |
 | `/lar.play` | Play for a moment — another micro-joy, zero metrics or pressure |
 | `/lar.breather` | Take a ~45-second breathing beat together — opt-in, dismissible anytime |
+| `/lar.scene` | Open a warm vignette from your companion at a natural session boundary — witness a moment together |
 | `/lar.mute` | Silence the pet line entirely — a true off-switch, zero penalty to leave it on forever |
 | `/lar.unmute` | Bring the muted pet back |
 | `/lar.shop` | See treats the pet could enjoy — no prices shown, no pressure to buy |

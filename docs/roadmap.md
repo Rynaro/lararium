@@ -141,6 +141,41 @@ background process (`ESL change v15-game-loop`, tier full).
   `idle_prompt` cozy OS line (same OS-notification stress vector as p4-s4);
   per-adult-variant use of `presence` (nightowl tuning).
 
+## v1.7 — Identity + Ritual ("felt purpose") ✅ DONE
+**Goal:** give the companion a *who it is becoming* (persistent Identity) and a
+*small shared moment at the turns of a session* (Ritual), joined by a pure
+composite-state substrate that never feeds the mood scorer — all of it guilt-free
+and incapable of showing a number, streak, or "behind" state (`ESL change v17-identity-ritual`, tier full).
+- [x] **S1 — composite substrate** (`src/lararium/composite.py`): pure sibling of
+      `transition.py`, reads existing state and returns read-only qualitative
+      labels {stance, focus, curiosity, affinity, ritual_available} from fixed safe
+      vocabularies. Defensive, never raises, never threaded into `score_mood`.
+      Comopsite labels appear only on pull surfaces (`render.checkin` / new
+      `render.scene`), never in statusline.
+- [x] **S2 — persistent Identity** (`adult_form` write-once/deepening): new
+      `_OPTIONAL` field crystallizes a base adult at bond≥50 (monotonic), may
+      deepen exactly once to rare `bonded` at bond≥80 (never reverses). Lazy
+      backfill for pre-v1.7 adults on their next event. Identity is decorative to
+      growth; cosmetics-immune; never feeds `score_mood`.
+- [x] **S3 — Ritual as scene marker** (`scene` passive glyph + pull): new
+      `_OPTIONAL` field set at existing seams (SessionStart/IDLE/long_run), never
+      a counter. Statusline shows ` ✦?` marker (mute/quiet suppressed); `/lar.scene`
+      pull returns 2–6 line flavor vignette keyed to scene id and flavored by
+      `stance`/`affinity` (pure reflection, never scorer coupling). Scene never
+      affects growth or state.
+- **Exit criteria — MET:** 30 EARS-linted acceptance criteria frozen; 54 new
+  Python tests green + the existing 6,859-step sweep green (`make
+  test` 208 tests, `make test-sh` 22 tests). Composite/Identity/Scene all
+  provably decorative; no pinned-comfort regression; pre-v1.7 state loads
+  unchanged.
+- **Deferred (named):** the World vector (place/environment module) — no seam
+  exists; deferred v1.8+. Scene clear-on-view (read-only default, lowest risk).
+  Per-adult-variant use of `presence`.
+- **Crux decision recorded:** `adult_form` is monotonic-deepening-capable (allow
+  drift over time), not strict write-once. Rejected Candidate C (score 46.5) for
+  coupling composite into `score_mood` and adding `scenes_shared` count
+  (reintroduced P0 "number/behind" surveillance).
+
 ---
 
 ## Guardrails carried through every phase

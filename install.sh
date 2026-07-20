@@ -202,7 +202,20 @@ Buy the named cosmetic for Lar, then relay the result warmly in one short line �
 <sub>— 🏛 Lararium companion</sub>
 EOF
 
-echo "installed commands         -> /lar.pet /lar.feed /lar.play /lar.breather /lar.mute /lar.unmute /lar.shop /lar.buy"
+cat > "$claude_dir/commands/lar.scene.md" <<EOF
+---
+description: Open the small scene waiting with your Lararium companion, if one is standing
+author: Lararium (github.com/Rynaro/lararium)
+---
+
+Show the user the scene below and relay it warmly, exactly as it reads — a small, optional moment with Lar, never a task, never something they could have "missed". If nothing is standing right now, that's completely fine too; reassure them there's no rush and it'll come around again at a natural pause.
+
+!\`sh "$repo_dir/bin/action.sh" scene\`
+
+<sub>— 🏛 Lararium companion</sub>
+EOF
+
+echo "installed commands         -> /lar.pet /lar.feed /lar.play /lar.breather /lar.mute /lar.unmute /lar.shop /lar.buy /lar.scene"
 
 echo
 echo "Done. Start a new Claude Code session (or refresh) to meet the pet."

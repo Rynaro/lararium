@@ -111,6 +111,36 @@ class Storage(unittest.TestCase):
         self.assertEqual(loaded["log"], [])
         self.assertIsNone(loaded["last_observed_at"])
 
+    def test_backfills_adult_form(self):
+        """AC-X-2: a pre-v1.7 state.json lacking adult_form loads with it None."""
+        self._write_pre_phase4_state()  # no adult_form key at all
+        loaded = load(self.path)
+        self.assertIn("adult_form", loaded)
+        self.assertIsNone(loaded["adult_form"])
+
+    def test_backfills_scene(self):
+        """AC-X-3: a pre-v1.7 state.json lacking scene loads with it None."""
+        self._write_pre_phase4_state()  # no scene key at all
+        loaded = load(self.path)
+        self.assertIn("scene", loaded)
+        self.assertIsNone(loaded["scene"])
+
+    def test_v17_backfill_preserves_existing_fields(self):
+        """AC-X-4: a pre-v1.7 state.json with bond=42 and no v1.7 fields
+        loads with bond unchanged."""
+        old_state = {
+            "schema_version": 1, "name": "Lar", "stage": "teen", "mood": "calm",
+            "bond": 42, "points": 4, "cosmetics": [], "milestones": 2, "sessions": 5,
+        }
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as handle:
+            json.dump(old_state, handle)
+        loaded = load(self.path)
+        self.assertEqual(loaded["bond"], 42)
+        self.assertEqual(loaded["stage"], "teen")
+        self.assertIsNone(loaded["adult_form"])
+        self.assertIsNone(loaded["scene"])
+
 
 if __name__ == "__main__":
     unittest.main()

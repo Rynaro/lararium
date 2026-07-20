@@ -75,6 +75,8 @@ def default_state(name: str = DEFAULT_NAME) -> dict:
         "presence": 0,        # lifetime, strictly monotonic soft-tick count (never resets)
         "last_observed_at": None,  # epoch int stamped at an entrypoint; consumed only as scalar elapsed
         "log": [],            # bounded, flavor-only rolling narrative buffer (never a ledger)
+        "adult_form": None,   # v1.7: crystallized adult persona id, forward-only (or None)
+        "scene": None,        # v1.7: standing transition-scene marker id (or None)
     }
 
 
@@ -106,9 +108,17 @@ _REQUIRED = frozenset(
 # `log`) follow the SAME discipline and MUST stay optional: requiring any of
 # them would make validate() reject every pre-v1.5 state.json and reset the pet
 # to egg -- the exact harm this project bans. They are backfilled on load.
+#
+# The v1.7 fields (`adult_form`, `scene`) follow the SAME discipline too:
+# `adult_form` is forward-only (like `stage`) rather than write-once (a base
+# persona may deepen exactly once into `bonded`, never regress); `scene` is a
+# nullable standing marker (like `wish`/`equipped`). Neither may EVER become
+# `_REQUIRED` -- that would reject every pre-v1.7 state.json and reset an
+# existing pet to egg.
 _OPTIONAL = frozenset(
     {"last_event", "wish", "evolved", "first_seen", "equipped",
-     "session_warmth", "presence", "last_observed_at", "log"}
+     "session_warmth", "presence", "last_observed_at", "log",
+     "adult_form", "scene"}
 )
 
 # v1.5 ambient counters, each with an inclusive (floor, cap). When present they
@@ -169,3 +179,19 @@ def validate(state) -> None:
         log = state["log"]
         if not isinstance(log, list) or len(log) > LOG_CAP or not all(isinstance(x, str) for x in log):
             raise InvalidState("log must be a list of at most LOG_CAP strings")
+
+    # v1.7 Identity: `adult_form` is a crystallized persona id, forward-only
+    # (never write-once-strict -- it may deepen once into "bonded", never
+    # regress). Optional, but when present must be a str or None -- never a
+    # bool/int/other type. No _AMBIENT entry: it is not a bounded int.
+    if "adult_form" in state and state["adult_form"] is not None:
+        adult_form = state["adult_form"]
+        if not isinstance(adult_form, str):
+            raise InvalidState(f"adult_form must be a str or None, got {adult_form!r}")
+
+    # v1.7 Ritual: `scene` is a nullable standing marker -- same discipline as
+    # `wish`/`equipped`, not a counter, so no _AMBIENT entry.
+    if "scene" in state and state["scene"] is not None:
+        scene = state["scene"]
+        if not isinstance(scene, str):
+            raise InvalidState(f"scene must be a str or None, got {scene!r}")

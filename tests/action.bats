@@ -67,3 +67,22 @@ teardown() {
   run jq -r '.points' "$STATE"
   [ "$output" = "0" ]
 }
+
+@test "scene is a warm, read-only pull that never writes state" {
+  run sh -c 'sh bin/action.sh scene'
+  [ "$status" -eq 0 ]
+  [[ -n "$output" ]]
+  # a fresh pet has never had a state file written by this read-only pull
+  [ ! -s "$STATE" ]
+}
+
+@test "scene reflects a standing transition-scene without touching state" {
+  printf '%s' '{"hook_event_name":"SessionStart","source":"startup"}' | sh bin/hook.sh
+  run jq -r '.scene' "$STATE"
+  [ "$output" = "arrival" ]
+  run sh -c 'sh bin/action.sh scene'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *arrival* ]]
+  run jq -r '.scene' "$STATE"
+  [ "$output" = "arrival" ]   # the pull never clears or mutates the marker
+}

@@ -25,7 +25,9 @@ this file — they live in a sibling `~/.claude/lararium/config.json`; see
   "session_warmth": 0,          // int 0..10 — OPTIONAL, ephemeral per-session warmth; resets at session start
   "presence": 0,                // int ≥ 0 — OPTIONAL, MONOTONIC lifetime soft-tick count (never resets)
   "last_observed_at": null,     // int|null — OPTIONAL, epoch stamped at an entrypoint; consumed only as scalar elapsed
-  "log": []                     // list[str] — OPTIONAL, bounded (≤5) flavor-only narrative buffer
+  "log": [],                    // list[str] — OPTIONAL, bounded (≤5) flavor-only narrative buffer
+  "adult_form": null,           // str|null — OPTIONAL, forward-only monotonic-deepening identity; crystallizes at bond≥50, deepens to bonded at bond≥80
+  "scene": null                 // str|null — OPTIONAL, marker id of standing transition-scene; set at SessionStart/IDLE/long_run seams
 }
 ```
 
@@ -49,6 +51,8 @@ this file — they live in a sibling `~/.claude/lararium/config.json`; see
 | `presence` | int ≥ 0 | **OPTIONAL** (v1.5). A **lifetime, strictly monotonic** count of accumulated soft-tick units — a sibling of `bond`. It only ever climbs (grown only by `tick`, capped at `PRESENCE_CAP`); a gap never resets or decrements it. There is no "streak to break". |
 | `last_observed_at` | int/null | **OPTIONAL** (v1.5). A wall-clock epoch stamped **only at the entrypoints** (`hook.py`, `statusline.py`). The pure core reads it back solely as a scalar `elapsed = now − last_observed_at`; no clock lives in `tick`/`transition`. |
 | `log` | list[str] | **OPTIONAL** (v1.5). A **bounded** (`LOG_CAP = 5`) rolling buffer of fixed, **flavor-only** phrases surfaced at `/lar.pet` (`render.checkin`). Never a counter, never a timestamp, never a "you were away / missed / should" ledger; never shown in the statusline; never affects `bond`/`points`/`milestones`/`sessions`/`stage` (proven in `tests/test_invariants.py::test_log_never_affects_growth`). |
+| `adult_form` | str/null | **OPTIONAL** (v1.7). A **forward-only, monotonic-deepening** identity marker. Crystallizes once at adulthood (bond≥50) — `transition.py` stamps it on first adult event when `null`, lazily backfilling pre-v1.7 adults. May deepen exactly once to the rare `bonded` at bond≥80; never reverses. Purely decorative: read only by `render.creature_for()` for persona display; never read by `growth.py`; identity never affects `bond`/`stage`/`milestones`/`sessions`/`points` (proven in `tests/test_invariants.py::IdentityCrystallizes`). The pet's `stance` (derived from `adult_form`) is used only to flavor the optional `/lar.scene` vignette. |
+| `scene` | str/null | **OPTIONAL** (v1.7). A **flavor-only transition-scene marker**, set only at existing seams (SessionStart → "arrival", IDLE → "farewell", LONG_RUN → "vigil"), never a counter or state-machine. Read only on demand by `/lar.scene` pull (a pure read, never saves); surfaced in statusline as a passive ` ✦?` glyph (suppressed under mute/quiet). The vignette body is keyed to the scene id and flavored by `composite.derive()["stance"]`/`affinity`, purely reflective. Never mutates state; never affects `bond`/`stage`/`mood`/`points` (proven in `tests/test_invariants.py::SceneIsSafe`). |
 
 ### Backfill-on-load (never resets an existing pet)
 

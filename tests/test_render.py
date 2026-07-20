@@ -4,9 +4,10 @@ import datetime
 import os
 import unittest
 
-from lararium import cosmetics, default_state
+from lararium import composite, cosmetics, default_state
 from lararium.model import MOODS
-from lararium.render import _CREATURE, _MOOD_ACCENT, checkin, creature_for, statusline
+from lararium.render import _CREATURE, _MOOD_ACCENT, checkin, creature_for, scene, statusline
+from lararium.transition import _SCENES
 
 
 class Render(unittest.TestCase):
@@ -97,6 +98,30 @@ class Render(unittest.TestCase):
             "stage": "adult", "bond": 90, "milestones": 3, "sessions": 3,
         }
         self.assertEqual(creature_for(bonded), "🕊")
+
+    # --- v1.7 S2: Identity (adult_form) --------------------------------------
+    def test_creature_for_uses_adult_form(self):
+        """AC-S2-8: a stamped, known adult_form wins over the live derivation."""
+        # Live derivation of this exact state would be "steady" (🐦); the
+        # crystallized adult_form overrides it.
+        s = default_state() | {
+            "stage": "adult", "milestones": 1, "sessions": 1, "adult_form": "highflyer",
+        }
+        self.assertEqual(creature_for(s), "🦅")
+
+    def test_creature_for_adult_form_degrades(self):
+        """AC-S2-7: creature_for returns a non-empty str whether adult_form
+        is set, absent (falls back to live derivation), or an unknown id."""
+        base = default_state() | {"stage": "adult", "milestones": 1, "sessions": 1}
+        set_form = base | {"adult_form": "nightowl"}
+        absent = base | {"adult_form": None}
+        unknown = base | {"adult_form": "not_a_real_variant"}
+        for s in (set_form, absent, unknown):
+            glyph = creature_for(s)
+            self.assertIsInstance(glyph, str)
+            self.assertTrue(glyph)
+        self.assertEqual(creature_for(set_form), "🦉")
+        self.assertEqual(creature_for(unknown), "🥚")   # unknown id -> default egg
 
     # --- AC-S2-1: every mood gets a non-empty accent -------------------------
     def test_every_mood_has_accent(self):
@@ -224,6 +249,70 @@ class Render(unittest.TestCase):
         warm_line = statusline(calm, warmth=10)
         self.assertIn("Lar", warm_line)
         self.assertFalse(any(ch.isdigit() for ch in warm_line))
+
+    # --- v1.7 S3: Ritual (scene marker + passive glyph + vignette) ----------
+    def test_scene_glyph_shows_only_when_a_scene_is_standing(self):
+        self.assertIn("✦?", statusline(default_state() | {"scene": "arrival"}))
+        self.assertNotIn("✦?", statusline(default_state()))
+
+    def test_scene_glyph_respects_quiet(self):
+        """AC-S3-5: LARARIUM_QUIET suppresses the scene glyph."""
+        s = default_state() | {"scene": "arrival"}
+        os.environ["LARARIUM_QUIET"] = "1"
+        try:
+            self.assertNotIn("✦?", statusline(s))
+        finally:
+            del os.environ["LARARIUM_QUIET"]
+
+    def test_scene_glyph_respects_quiet_hours(self):
+        s = default_state() | {"scene": "arrival"}
+        now = datetime.datetime(2026, 7, 19, 23, 30)
+        quiet_hours = {"start": "22:00", "end": "07:00"}
+        line = statusline(s, now=now, quiet_hours=quiet_hours)
+        self.assertNotIn("✦?", line)
+
+    def test_scene_glyph_suppressed_by_mute(self):
+        s = default_state() | {"scene": "arrival"}
+        self.assertEqual(statusline(s, muted=True), "")
+
+    def test_scene_glyph_survives_trim(self):
+        s = default_state() | {"scene": "arrival", "wish": "treat"}
+        line = statusline(s, columns=10)
+        self.assertIn("✦?", line)
+        self.assertIn("☕?", line)
+
+    def test_scene_vignette_covers_every_known_id(self):
+        for scene_id in _SCENES.values():
+            text = scene(default_state() | {"scene": scene_id})
+            lines = text.splitlines()
+            self.assertGreaterEqual(len(lines), 2)
+            self.assertLessEqual(len(lines), 6)
+
+    def test_scene_no_scene_is_a_warm_one_liner(self):
+        text = scene(default_state())
+        self.assertEqual(len(text.splitlines()), 1)
+        self.assertTrue(text)
+
+    def test_scene_unknown_id_degrades_to_no_scene_line(self):
+        text = scene(default_state() | {"scene": "not_a_real_scene"})
+        self.assertEqual(text, scene(default_state()))
+
+    def test_scene_never_raises_on_garbage(self):
+        for bad in ({}, {"scene": 123}, {"scene": None, "bond": "x"}, None, 7, "garbage"):
+            self.assertTrue(scene(bad))
+
+    def test_scene_flavor_reflects_stance(self):
+        """The vignette body reflects the pure composite `stance` -- a
+        newly-settling pet and a long-bonded adult read differently for the
+        same scene id."""
+        settling = default_state() | {"scene": "arrival", "stage": "egg"}
+        bonded = default_state() | {
+            "scene": "arrival", "stage": "adult", "bond": 90,
+            "milestones": 3, "sessions": 3, "adult_form": "bonded",
+        }
+        self.assertNotEqual(scene(settling), scene(bonded))
+        self.assertEqual(composite.derive(settling)["stance"], "settling")
+        self.assertEqual(composite.derive(bonded)["stance"], "bonded")
 
 
 if __name__ == "__main__":

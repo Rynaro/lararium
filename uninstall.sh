@@ -47,7 +47,7 @@ if jq -e --arg c "$hookcmd" '[.. | .command? // empty] | index($c) != null' "$se
   echo "removed the reaction hooks."
 fi
 
-for c in pet feed play breather mute unmute shop buy; do
+for c in pet feed play breather mute unmute shop buy scene; do
   f="$claude_dir/commands/lar.$c.md"
   if [ -f "$f" ] && grep -qE "bin/(pet|action)\.sh|Lar is breathing along" "$f" 2>/dev/null; then
     rm -f "$f"

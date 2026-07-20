@@ -178,6 +178,17 @@ class CosmeticShop(unittest.TestCase):
         self.assertEqual(s["stage"], owner["stage"])
 
 
+class IdentityField(unittest.TestCase):
+    """v1.7 S2: `adult_form` crystallizes only at adulthood."""
+
+    def test_adult_form_absent_before_adulthood(self):
+        """AC-S2-6: a non-adult pet's adult_form stays None across a
+        non-growth event."""
+        s = transition(default_state(), {"type": E.PET})
+        self.assertNotEqual(s["stage"], "adult")
+        self.assertIsNone(s["adult_form"])
+
+
 class BlendedMoodScorer(unittest.TestCase):
     """Story S2: the pinned comfort moods and the blended ambient moods."""
 
