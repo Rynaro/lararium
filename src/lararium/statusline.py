@@ -20,8 +20,10 @@ import sys
 def main() -> int:
     try:
         from .config import load as load_config
+        from .model import SESSION_WARMTH_CAP
         from .render import statusline
         from .storage import load
+        from .tick import TICK_UNIT_SECONDS, _coerce_elapsed
 
         try:
             columns = int(os.environ.get("COLUMNS", "0")) or None
@@ -31,12 +33,26 @@ def main() -> int:
         state = load()  # never raises; a missing/corrupt file yields a fresh pet
         # never raises; a missing/corrupt config yields safe, visible defaults
         config = load_config()
+
+        # READ-ONLY soft-tick derivation: the statusline may *display* how warm
+        # the current session has grown, but it NEVER ticks and NEVER saves --
+        # the write path lives solely in hook.py. This just derives a display
+        # value on the fly from the last observation; the state file is untouched.
+        now_dt = datetime.datetime.now()
+        last = state.get("last_observed_at")
+        if isinstance(last, int) and not isinstance(last, bool):
+            derived_units = _coerce_elapsed(int(now_dt.timestamp()) - last) // TICK_UNIT_SECONDS
+        else:
+            derived_units = 0
+        display_warmth = min(SESSION_WARMTH_CAP, (state.get("session_warmth") or 0) + derived_units)
+
         line = statusline(
             state,
             columns,
-            now=datetime.datetime.now(),
+            now=now_dt,
             muted=config.get("muted", False),
             quiet_hours=config.get("quiet_hours"),
+            warmth=display_warmth,
         )
         sys.stdout.write(line + "\n")
     except Exception:

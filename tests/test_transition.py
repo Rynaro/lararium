@@ -4,6 +4,7 @@ import unittest
 
 from lararium import cosmetics, default_state, events as E, transition
 from lararium.model import MOODS
+from lararium.transition import score_mood
 
 
 class TransitionBehaviour(unittest.TestCase):
@@ -175,6 +176,60 @@ class CosmeticShop(unittest.TestCase):
         self.assertEqual(s["bond"], owner["bond"])
         self.assertEqual(s["points"], owner["points"])
         self.assertEqual(s["stage"], owner["stage"])
+
+
+class BlendedMoodScorer(unittest.TestCase):
+    """Story S2: the pinned comfort moods and the blended ambient moods."""
+
+    WARMTHS = range(0, 11)
+    CTXS = [None, 0, 40, 74, 75, 100]
+    LAST_EVENTS = [None, E.WIN, E.FEED, E.PLAY, E.PET, E.IDLE]
+
+    def _states(self):
+        for warmth in self.WARMTHS:
+            for last_event in self.LAST_EVENTS:
+                yield default_state() | {"session_warmth": warmth, "last_event": last_event}
+
+    def test_win_always_cheers(self):
+        """AC-S2-2: a win always cheers, regardless of ambient state/ctx/history."""
+        for state in self._states():
+            for ctx in self.CTXS:
+                self.assertEqual(
+                    score_mood(state, {"type": E.WIN, "context_pct": ctx}), "cheering"
+                )
+
+    def test_setback_always_reassures(self):
+        """AC-S2-3: a setback always reassures, regardless of ambient state."""
+        for state in self._states():
+            for ctx in self.CTXS:
+                self.assertEqual(
+                    score_mood(state, {"type": E.SETBACK, "context_pct": ctx}), "reassuring"
+                )
+
+    def test_sleepy_is_reachable(self):
+        """AC-S2-4: warmth at its cap + idle reaches the once-orphan `sleepy`."""
+        capped = default_state() | {"session_warmth": 10}
+        self.assertEqual(score_mood(capped, {"type": E.IDLE}), "sleepy")
+
+    def test_score_mood_hostile_context(self):
+        """AC-S2-5: a negative/huge/NaN/string context_pct still yields a real mood."""
+        state = default_state() | {"session_warmth": 5}
+        for ctx in (-5, 10 ** 9, float("nan"), float("inf"), "x", {}, [], None):
+            self.assertIn(score_mood(state, {"type": E.IDLE, "context_pct": ctx}), MOODS)
+
+    def test_blended_worked_examples(self):
+        """The spec's worked examples, verbatim."""
+        d = default_state()
+        self.assertEqual(score_mood(d | {"session_warmth": 0}, {"type": E.SESSION_START}), "curious")
+        self.assertEqual(score_mood(d | {"session_warmth": 0}, {"type": E.IDLE}), "calm")
+        self.assertEqual(score_mood(d | {"session_warmth": 4}, {"type": E.IDLE}), "content")
+        self.assertEqual(score_mood(d | {"session_warmth": 7}, {"type": E.IDLE}), "cozy")
+        self.assertEqual(score_mood(d | {"session_warmth": 10}, {"type": E.IDLE}), "sleepy")
+        self.assertEqual(
+            score_mood(d | {"session_warmth": 10}, {"type": E.IDLE, "context_pct": 80}), "sleepy"
+        )
+        self.assertEqual(score_mood(d | {"session_warmth": 10}, {"type": E.LONG_RUN}), "cozy")
+        self.assertEqual(score_mood(d | {"session_warmth": 10}, {"type": E.FEED}), "happy")
 
 
 if __name__ == "__main__":

@@ -111,6 +111,38 @@ around, needs are clear" desire safely.
 
 ---
 
+## v1.5 — the "soft tick" game loop ✅ DONE
+**Goal:** give the companion an *internal sense of time without decay* — mood and
+warmth that reflect the rhythm of a session, never pressure. Pull-based, not a
+background process (`ESL change v15-game-loop`, tier full).
+- [x] **S1 — pure `tick(state, elapsed)`** (`src/lararium/tick.py`): additive-only,
+      capped, idempotent at `elapsed=0`, hostile-elapsed clamps to `0` (never
+      subtracts). Two ambient fields (`session_warmth` ephemeral, `presence`
+      lifetime-monotonic) + `last_observed_at`, all `_OPTIONAL` with a
+      `validate()` cap/floor group; backfilled on load. **Tick + save live only
+      in `hook.py`**; the statusline stays READ-ONLY (derives display warmth, never
+      saves — no `refreshInterval` tick, no Clippy anti-pattern).
+- [x] **S2 — blended `score_mood`** (`transition.py`): a weighted argmax over
+      `MOODS` (event + warmth + context% + history) that activates the once-orphan
+      `sleepy`, while **pinning** the comfort moods (a win always cheers, a setback
+      always reassures). Output is always a real, never-harmful mood.
+- [x] **S3 — bounded narrative `log`** (`LOG_CAP=5`): fixed, flavor-only phrases
+      surfaced at `/lar.pet` (`render.checkin`), never in the statusline. Never a
+      counter/timestamp/regret ledger; never touches any growth counter.
+- [x] **S4 — richer low-risk hook signals**: `hook._extract` reads
+      `context_window.used_percentage` → `context_pct` on every event and revives
+      the dead `long_run` event from `cost.total_duration_ms ≥ 120000` — using only
+      signals already on the wire, with **no new hook registration**.
+- **Exit criteria — MET:** 27 new tests + the existing 6,859-step sweep green
+  (`make test` + `make test-sh`); the pure core stays clock/random/I/O-free;
+  no ambient field ever decreases with elapsed.
+- **Deferred (named):** a "present during a live long wait" hook
+  (`PostToolBatch`/`TaskCompleted`/`SubagentStop`); `prompt`/`agent` hooks; an
+  `idle_prompt` cozy OS line (same OS-notification stress vector as p4-s4);
+  per-adult-variant use of `presence` (nightowl tuning).
+
+---
+
 ## Guardrails carried through every phase
 - **The feature test** (from the knowledge base): *fires during flow? → no. ·
   ignorable with zero penalty? → yes. · reduces uncertainty or adds a demand? →

@@ -21,7 +21,11 @@ this file — they live in a sibling `~/.claude/lararium/config.json`; see
   "sessions": 0,                // int ≥ 0 — MONOTONIC — sessions shared
   "last_event": null,           // str|null — most recent event type (for display)
   "first_seen": null,           // str|null — OPTIONAL, write-once ISO-8601 "together since" date
-  "equipped": null              // str|null — OPTIONAL, owned cosmetic id currently shown decoratively
+  "equipped": null,             // str|null — OPTIONAL, owned cosmetic id currently shown decoratively
+  "session_warmth": 0,          // int 0..10 — OPTIONAL, ephemeral per-session warmth; resets at session start
+  "presence": 0,                // int ≥ 0 — OPTIONAL, MONOTONIC lifetime soft-tick count (never resets)
+  "last_observed_at": null,     // int|null — OPTIONAL, epoch stamped at an entrypoint; consumed only as scalar elapsed
+  "log": []                     // list[str] — OPTIONAL, bounded (≤5) flavor-only narrative buffer
 }
 ```
 
@@ -41,6 +45,10 @@ this file — they live in a sibling `~/.claude/lararium/config.json`; see
 | `last_event` | str/null | The last event type; purely informational. |
 | `first_seen` | str/null | **OPTIONAL** (not in `_REQUIRED`). ISO-8601 date, e.g. `"2026-01-15"`. **Write-once**: `transition.py` stamps it only on the very first `SESSION_START` seen (while still `null`) and never overwrites it again. Purely a narrative "together since" marker for `render.checkin()` — never a count, never in `statusline()`. |
 | `equipped` | str/null | **OPTIONAL** (not in `_REQUIRED`, same backfill discipline as `first_seen`). The id of an owned cosmetic (see `src/lararium/cosmetics.py::CATALOG`) currently shown next to the pet. Set only by an `EQUIP` event, and only when the item is already present in `cosmetics` — it can never grant ownership. Purely decorative: it is never read by `growth.py` and never affects `bond`/`stage`/`milestones`/`sessions` (proven in `tests/test_invariants.py::test_cosmetics_never_affect_growth`). |
+| `session_warmth` | int 0..10 | **OPTIONAL** (v1.5 "soft tick"). An **ephemeral** per-session accumulator grown only by the pure `tick(state, elapsed)`. It is re-initialised to `0` at each `SESSION_START` (a fresh-session init, **never a decay**): it is never surfaced as a number, never compared across sessions, and touches no counter. Cap enforced by `validate()` (`model._AMBIENT`). |
+| `presence` | int ≥ 0 | **OPTIONAL** (v1.5). A **lifetime, strictly monotonic** count of accumulated soft-tick units — a sibling of `bond`. It only ever climbs (grown only by `tick`, capped at `PRESENCE_CAP`); a gap never resets or decrements it. There is no "streak to break". |
+| `last_observed_at` | int/null | **OPTIONAL** (v1.5). A wall-clock epoch stamped **only at the entrypoints** (`hook.py`, `statusline.py`). The pure core reads it back solely as a scalar `elapsed = now − last_observed_at`; no clock lives in `tick`/`transition`. |
+| `log` | list[str] | **OPTIONAL** (v1.5). A **bounded** (`LOG_CAP = 5`) rolling buffer of fixed, **flavor-only** phrases surfaced at `/lar.pet` (`render.checkin`). Never a counter, never a timestamp, never a "you were away / missed / should" ledger; never shown in the statusline; never affects `bond`/`points`/`milestones`/`sessions`/`stage` (proven in `tests/test_invariants.py::test_log_never_affects_growth`). |
 
 ### Backfill-on-load (never resets an existing pet)
 
@@ -59,6 +67,28 @@ pre-s3 `state.json` lacks the key entirely, still validates (it is in
 `model._OPTIONAL`, never `_REQUIRED`), and `storage.load()` backfills it as
 `null` (`state.setdefault("equipped", None)`) without touching `bond`,
 `stage`, or any other existing field.
+
+The four v1.5 fields (`session_warmth`, `presence`, `last_observed_at`, `log`)
+follow the **exact same** discipline — all four are in `model._OPTIONAL`, never
+`_REQUIRED`, and are backfilled at their neutral defaults by `storage.load()`
+(`0`, `0`, `null`, `[]`). A pre-v1.5 `state.json` therefore loads intact, with
+`bond`/`stage` untouched; requiring any of them would reject every existing pet
+and reset it to egg, which is exactly the harm this project bans. No
+`schema_version` bump: the additions are purely additive optional fields.
+
+### The pull-based "soft tick" (v1.5)
+
+There is no background process and no `refreshInterval`-driven tick — that would
+be the Clippy anti-pattern and a write on the read-only render path. Instead the
+loop is **pull-based**: an entrypoint reads the wall clock, computes
+`elapsed = now − last_observed_at`, and calls the pure `tick(state, elapsed)`,
+which advances `session_warmth`/`presence` **additive-only and capped** (Nystrom
+"fixed update, variable render"). `tick` is a *sibling* of `transition`, never
+threaded into it: no clock, no randomness, no I/O, idempotent at `elapsed = 0`,
+and a negative/`None`/`NaN`/huge `elapsed` clamps to `0` — it can never subtract
+(that would be decay). **Tick + save happen only in `hook.py`**; the statusline
+is READ-ONLY — it may *derive* a display warmth on the fly but never ticks and
+never saves.
 
 ## Moods (the full vocabulary)
 
@@ -94,3 +124,7 @@ and malformed):
    to `calm`; they never raise (a companion must not break the user).
 5. **Corruption-safe load.** A missing/corrupt/unsafe file yields a fresh default
    pet rather than an error; saves are atomic (temp + `os.replace`).
+6. **Additive-only tick.** The v1.5 `tick(state, elapsed)` can only ever *add*
+   ambient warmth: `session_warmth`/`presence` never decrease under any elapsed
+   (hostile ones clamp to `0`), so time itself can never harm the pet. Proven in
+   `tests/test_tick.py` and `tests/test_invariants.py::test_tick_never_decreases_ambient`.

@@ -98,6 +98,19 @@ class Storage(unittest.TestCase):
         self.assertEqual(loaded["bond"], old_state["bond"])
         self.assertEqual(loaded["stage"], old_state["stage"])
 
+    def test_load_preserves_bond_without_ambient(self):
+        """AC-S1-7: a pre-v1.5 file with bond > 0 and no ambient fields loads
+        intact -- bond is untouched and the ambient fields backfill neutrally."""
+        old_state = self._write_pre_phase4_state()  # bond 12, no ambient fields
+        loaded = load(self.path)
+        self.assertEqual(loaded["bond"], old_state["bond"])
+        self.assertEqual(loaded["stage"], old_state["stage"])
+        # The v1.5 fields appear at their neutral, decay-free defaults.
+        self.assertEqual(loaded["session_warmth"], 0)
+        self.assertEqual(loaded["presence"], 0)
+        self.assertEqual(loaded["log"], [])
+        self.assertIsNone(loaded["last_observed_at"])
+
 
 if __name__ == "__main__":
     unittest.main()

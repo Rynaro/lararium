@@ -22,6 +22,10 @@ It follows one absolute rule:
 > or interrupt you. It is always around and its needs are clear — but every one
 > of them is an invitation you can ignore forever with zero penalty.
 
+## What's new in v1.5
+
+The pet now has a **gentle sense of time within a session**. An internal clock (`presence`) grows with every moment you spend together, and the pet's ambient mood gets a little warmer and cozier as you stay present (`session_warmth`). Both only ever grow, never decay — a gap just pauses the clock. Moods now blend context and history too, so an idle moment at hour three reads different from hour one. At `/lar.pet`, you'll see a warm "lately —" line remembering the last few shared moments. Still zero guilt, zero pressure, zero obligations.
+
 ## Install
 
 **Prerequisites:** `jq`, `python3` (3.8+), and Claude Code (v2.1+).
@@ -88,12 +92,12 @@ The test here: *fires during flow? → no. · Can you ignore it forever, zero pe
 
 **Run tests:**
 ```bash
-make test        # 115 Python tests
+make test        # 154 Python tests
 make test-sh     # 20 shell/bats tests
 make check       # both
 ```
 
-The codebase is **14 stdlib-only Python modules** (`src/lararium/`); no runtime dependencies by design. The state engine is pure and testable without the Claude Code harness.
+The codebase is **15 stdlib-only Python modules** (`src/lararium/`); no runtime dependencies by design. The state engine is pure and testable without the Claude Code harness. The v1.5 "soft tick" game loop adds a pull-based ambient state engine with extended validation and is fully covered by 27 new test cases.
 
 **Roadmap & design rationale** in `docs/` — deep reads if you're curious:
 - [`docs/roadmap.md`](docs/roadmap.md) — phased path, Phases 0–4 shipped (s1 continuity, s2 sprites/quiet-hours/hard-mute, s3 cosmetic shop all live; s4 OS notifications intentionally deferred as the one feature that could interrupt).
