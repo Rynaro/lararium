@@ -8,7 +8,7 @@ elsewhere and call into ``transition`` / ``load`` / ``save``.
 
 from __future__ import annotations
 
-from . import cosmetics, events
+from . import composite, cosmetics, events
 from .growth import BOND_THRESHOLDS, stage_for_bond
 from .model import (
     MOODS,
@@ -38,5 +38,6 @@ __all__ = [
     "DEFAULT_PATH",
     "events",
     "cosmetics",
+    "composite",
     "__version__",
 ]

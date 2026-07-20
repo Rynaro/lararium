@@ -58,6 +58,13 @@ def load(path: str = None) -> dict:
         state.setdefault("session_warmth", 0)
         state.setdefault("presence", 0)
         state.setdefault("log", [])
+        # v1.7 fields follow the exact same discipline: a pre-v1.7 file has
+        # neither `adult_form` nor `scene` -- it loads intact (bond/stage/etc
+        # untouched) and both simply appear at their neutral default of None.
+        # A pre-v1.7 ADULT is lazily crystallized on its next `transition`
+        # call (OPEN-1), never reset here.
+        state.setdefault("adult_form", None)
+        state.setdefault("scene", None)
         return state
     except (OSError, ValueError, InvalidState):
         # OSError: missing/unreadable. ValueError: bad JSON. InvalidState: unsafe.

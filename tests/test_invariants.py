@@ -9,10 +9,11 @@ these fails loudly.
 import itertools
 import unittest
 
-from lararium import cosmetics, default_state, events as E, transition
+from lararium import composite, cosmetics, default_state, events as E, transition
 from lararium.model import FORBIDDEN_KEYS, LOG_CAP, MOODS, stage_index, validate
+from lararium.render import scene as render_scene
 from lararium.tick import MAX_ELAPSED_SECONDS, tick
-from lararium.transition import score_mood
+from lararium.transition import _SCENES, score_mood
 
 # Every real event, plus deliberately hostile / malformed ones.
 HOSTILE = [
@@ -120,6 +121,110 @@ class ContinuityIsWriteOnce(unittest.TestCase):
         # overwrite the original stamp.
         again = transition(first, {"type": E.SESSION_START, "today": "2099-12-31"})
         self.assertEqual(again["first_seen"], "2020-01-01")
+
+
+class IdentityCrystallizes(unittest.TestCase):
+    """v1.7 S2: `adult_form` crystallizes at adulthood and is FORWARD-ONLY
+    (OPEN-4: monotonic deepening, NOT strict write-once like `first_seen`) --
+    a base persona may deepen exactly once into "bonded" (bond >= 80), never
+    regress, and never leave "bonded" once there."""
+
+    def test_adult_form_stamped_when_adult(self):
+        """AC-S2-3: a pet whose stage is adult and adult_form is None gets a
+        non-empty str adult_form from the very next transition, for any event."""
+        adult = default_state() | {
+            "stage": "adult", "bond": 55, "milestones": 1, "sessions": 1,
+        }
+        self.assertIsNone(adult["adult_form"])
+        for event in EVENT_SOUP:
+            after = transition(adult, event)
+            self.assertEqual(after["stage"], "adult")   # never un-grows
+            self.assertIsInstance(after["adult_form"], str)
+            self.assertTrue(after["adult_form"])
+
+    def test_adult_form_is_write_once(self):
+        """AC-S2-4 (+ OPEN-4 forward-only deepening): once adult_form is set,
+        every later event in the hostile soup either leaves it exactly as it
+        was, or -- ONLY when bond has reached the bonded threshold -- deepens
+        it forward to "bonded". It never regresses and, once "bonded", never
+        becomes anything else again."""
+        # A bond level comfortably below the bonded threshold (80): no single
+        # hostile-soup event can add enough bond to cross it, so this proves
+        # the strict "unchanged" branch (the common case).
+        low = default_state() | {
+            "stage": "adult", "bond": 55, "adult_form": "steady",
+            "milestones": 1, "sessions": 1,
+        }
+        for event in EVENT_SOUP:
+            after = transition(low, event)
+            self.assertEqual(after["adult_form"], "steady")
+
+        # Explicit forward-only deepening: a pet already at the bonded
+        # threshold deepens its crystallized base form into "bonded" exactly
+        # once, and NEVER regresses away from it across the whole hostile
+        # soup afterwards.
+        deep = default_state() | {
+            "stage": "adult", "bond": 80, "adult_form": "steady",
+            "milestones": 5, "sessions": 5,
+        }
+        deepened = transition(deep, {"type": E.PET})
+        self.assertEqual(deepened["adult_form"], "bonded")
+        for event in EVENT_SOUP:
+            after = transition(deepened, event)
+            self.assertEqual(after["adult_form"], "bonded")   # never regresses
+
+    def test_adult_form_never_regresses_or_resets_to_egg(self):
+        """Forward-only gate: across a long real+hostile driven sequence,
+        adult_form is monotonic -- never reset to None once set, a pre-adult
+        pet is never fast-forwarded to "adult"/a stamped identity, and once
+        "bonded" it stays "bonded" forever."""
+        state = default_state()
+        self.assertIsNone(state["adult_form"])
+        seen_bonded = False
+        for combo in itertools.product(EVENT_SOUP, repeat=2):
+            for event in combo:
+                prev_form = state["adult_form"]
+                prev_stage = state["stage"]
+                state = transition(state, event)
+                if prev_stage != "adult":
+                    # Cannot crystallize before adulthood; cannot un-grow.
+                    self.assertGreaterEqual(
+                        stage_index(state["stage"]), stage_index(prev_stage)
+                    )
+                if prev_form is not None:
+                    self.assertIsNotNone(state["adult_form"])
+                if prev_form == "bonded":
+                    seen_bonded = True
+                if seen_bonded:
+                    self.assertEqual(state["adult_form"], "bonded")
+
+    def test_adult_form_never_affects_growth(self):
+        """AC-S2-5: two adult pets identical except one has adult_form set
+        and one has it None grow identically -- bond is equal at every step."""
+        plain = default_state() | {"stage": "adult", "bond": 55}
+        stamped = default_state() | {"stage": "adult", "bond": 55, "adult_form": "steady"}
+        for event in ([{"type": t} for t in E.ALL] * 5):
+            plain = transition(plain, event)
+            stamped = transition(stamped, event)
+            self.assertEqual(plain["bond"], stamped["bond"])
+            self.assertEqual(plain["stage"], stamped["stage"])
+            self.assertEqual(plain["milestones"], stamped["milestones"])
+            self.assertEqual(plain["sessions"], stamped["sessions"])
+
+    def test_pre_v17_adult_lazily_crystallizes_without_reset(self):
+        """OPEN-1: a pre-v1.7 adult (adult_form absent entirely, the on-disk
+        shape before this field existed) crystallizes on its next event --
+        without resetting bond/stage/anything else."""
+        pre_v17_adult = {
+            "schema_version": 1, "name": "Lar", "stage": "adult", "mood": "calm",
+            "bond": 60, "points": 4, "cosmetics": [], "milestones": 2, "sessions": 5,
+        }
+        validate(pre_v17_adult)   # still a valid state without adult_form at all
+        after = transition(pre_v17_adult, {"type": E.PET})
+        self.assertEqual(after["bond"], 61)   # ordinary PET growth, untouched
+        self.assertEqual(after["stage"], "adult")
+        self.assertIsInstance(after["adult_form"], str)
+        self.assertTrue(after["adult_form"])
 
 
 class CosmeticsNeverAffectGrowth(unittest.TestCase):
@@ -258,6 +363,99 @@ class BlendedMoodScorerIsSafe(unittest.TestCase):
             self.assertNotIn(score_mood(state, event), HARMFUL_MOODS)
 
 
+# --- v1.7 S1: the pure composite-state substrate ----------------------------
+
+_COMPOSITE_STAGES = [
+    "egg", "baby", "child", "teen", "adult", "unknown_stage", None, 123, "",
+]
+_COMPOSITE_BONDS = [-5, 0, 9, 10, 24, 25, 49, 50, 80, 10 ** 9, "x", None, True, False, float("nan")]
+_COMPOSITE_PRESENCE = [0, 19, 20, 500, 10 ** 9, "x", None, float("inf")]
+_COMPOSITE_WARMTH = [-1, 0, 2, 3, 5, 6, 8, 9, 10, 11, "x", None, float("nan")]
+_COMPOSITE_LAST_EVENT = [None] + list(E.ALL) + ["unknown", 123, {}]
+_COMPOSITE_SCENE = [None, "arrival", "farewell", "vigil", "unknown_scene", 123, {}]
+
+# Wholesale malformed/non-dict "states" -- the same discipline as HOSTILE above.
+_COMPOSITE_MALFORMED = [
+    None, 42, "garbage", [], (), True, False, {},
+    {"stage": None}, {"bond": "x"}, {"bond": float("nan")},
+    {"session_warmth": float("inf")}, {"presence": float("-inf")},
+    {"last_event": {}}, {"scene": []},
+    {"stage": None, "bond": "x", "session_warmth": float("nan"),
+     "presence": float("inf"), "last_event": {}, "scene": []},
+]
+
+
+def _composite_state_soup():
+    """A bounded, hostile-heavy sweep of composite-relevant fields -- mirrors
+    BlendedMoodScorerIsSafe's bucketed-combo style (not a full cross product
+    of every field, which would be combinatorially enormous)."""
+    for stage in _COMPOSITE_STAGES:
+        yield default_state() | {"stage": stage}
+    for bond in _COMPOSITE_BONDS:
+        yield default_state() | {"bond": bond}
+    for presence in _COMPOSITE_PRESENCE:
+        yield default_state() | {"stage": "adult", "presence": presence}
+    for warmth in _COMPOSITE_WARMTH:
+        yield default_state() | {"session_warmth": warmth}
+    for last_event in _COMPOSITE_LAST_EVENT:
+        yield default_state() | {"last_event": last_event}
+    for scene in _COMPOSITE_SCENE:
+        yield default_state() | {"scene": scene}
+    yield from _COMPOSITE_MALFORMED
+
+
+class CompositeStateIsSafe(unittest.TestCase):
+    """v1.7 S1: composite.derive is a provably safe, always-in-vocabulary read.
+
+    Mirrors BlendedMoodScorerIsSafe: every label is proven to live in its
+    fixed vocabulary tuple, ritual_available is always a real bool, and
+    derive() never raises -- over a hostile state soup including a full
+    non-dict/malformed batch."""
+
+    def test_stance_always_in_set(self):
+        """AC-S1-1."""
+        for state in _composite_state_soup():
+            self.assertIn(composite.derive(state)["stance"], composite.STANCES)
+
+    def test_focus_always_in_set(self):
+        """AC-S1-2."""
+        for state in _composite_state_soup():
+            self.assertIn(composite.derive(state)["focus"], composite.FOCI)
+
+    def test_curiosity_always_in_set(self):
+        """AC-S1-3."""
+        for state in _composite_state_soup():
+            self.assertIn(composite.derive(state)["curiosity"], composite.CURIOSITIES)
+
+    def test_affinity_always_in_set(self):
+        """AC-S1-4."""
+        for state in _composite_state_soup():
+            self.assertIn(composite.derive(state)["affinity"], composite.AFFINITIES)
+
+    def test_ritual_available_is_bool(self):
+        """AC-S1-5."""
+        for state in _composite_state_soup():
+            self.assertIsInstance(composite.derive(state)["ritual_available"], bool)
+
+    def test_derive_never_raises(self):
+        """AC-S1-6: a malformed/hostile/non-dict state never raises."""
+        for state in list(_composite_state_soup()) + _COMPOSITE_MALFORMED:
+            try:
+                result = composite.derive(state)
+            except Exception as exc:  # pragma: no cover -- failure path
+                self.fail(f"composite.derive raised on {state!r}: {exc!r}")
+            self.assertIsInstance(result, dict)
+
+    def test_composite_vocab_is_flavor_only(self):
+        """AC-S1-7: no word in any composite vocabulary contains a banned token."""
+        for vocab in (composite.STANCES, composite.FOCI,
+                      composite.CURIOSITIES, composite.AFFINITIES):
+            for word in vocab:
+                low = word.lower()
+                for banned in BANNED_FLAVOR:
+                    self.assertNotIn(banned, low, f"{banned!r} leaked into {word!r}")
+
+
 class NarrativeLogIsBoundedFlavor(unittest.TestCase):
     """v1.5 S3: the log is bounded, all-string, growth-neutral, flavor-only."""
 
@@ -323,6 +521,95 @@ class LongRunIsSafe(unittest.TestCase):
                 # long_run also survives a tick composition on both sides.
                 _assert_safe(self, tick(after, MAX_ELAPSED_SECONDS))
                 _assert_safe(self, transition(tick(base, MAX_ELAPSED_SECONDS), event))
+
+
+# --- v1.7 S3: Ritual (transition-scene marker) ------------------------------
+
+# A representative state for every composite.STANCES label, so the scene
+# vignette's stance-flavoring gets exercised across the full vocabulary.
+_STANCE_STATE = {
+    "settling": default_state(),
+    "growing": default_state() | {"stage": "child"},
+    "steady": default_state() | {"stage": "adult", "milestones": 1, "sessions": 1},
+    "spirited": default_state() | {"stage": "adult", "milestones": 10, "sessions": 1},
+    "bonded": default_state() | {
+        "stage": "adult", "bond": 90, "milestones": 3, "sessions": 3,
+    },
+}
+
+
+class SceneIsSafe(unittest.TestCase):
+    """v1.7 S3: the transition-scene marker is provably safe, flavor-only,
+    and growth-neutral -- mirrors NarrativeLogIsBoundedFlavor/LongRunIsSafe."""
+
+    def test_scene_always_known_or_none(self):
+        """AC-S3-3: after any transition over the hostile event soup, scene
+        is either None or a key of transition._SCENES."""
+        state = default_state()
+        allowed = set(_SCENES.values()) | {None}
+        for combo in itertools.product(EVENT_SOUP, repeat=3):
+            for event in combo:
+                state = transition(state, event)
+                self.assertIn(state["scene"], allowed)
+
+    def test_scene_set_at_session_start(self):
+        """AC-S3-4: a session_start transition always sets a non-empty scene,
+        for any valid starting pet."""
+        for base in (default_state(),
+                     default_state() | {"scene": None},
+                     default_state() | {"scene": "vigil"},
+                     default_state() | {"stage": "adult", "bond": 60}):
+            after = transition(base, {"type": E.SESSION_START})
+            self.assertIsInstance(after["scene"], str)
+            self.assertTrue(after["scene"])
+
+    def test_scene_body_is_flavor_only(self):
+        """AC-S3-6: every render.scene body, over every known scene id x
+        every composite stance flavor, is banned-vocab-clean -- and so is
+        the no-scene line."""
+        for scene_id in _SCENES.values():
+            for stance, state in _STANCE_STATE.items():
+                text = render_scene(state | {"scene": scene_id})
+                self.assertEqual(composite.derive(state)["stance"], stance)
+                low = text.lower()
+                for banned in BANNED_FLAVOR:
+                    self.assertNotIn(banned, low, f"{banned!r} leaked into {text!r}")
+        no_scene = render_scene(default_state()).lower()
+        for banned in BANNED_FLAVOR:
+            self.assertNotIn(banned, no_scene, f"{banned!r} leaked into the no-scene line")
+
+    def test_scene_vocabulary_dicts_are_flavor_only(self):
+        """AC-S3-6 (exhaustive): every fixed phrase in render.py's scene
+        vocabulary -- not just the ones reachable through a particular
+        stance/scene combination -- is banned-vocab-clean, mirroring
+        test_composite_vocab_is_flavor_only's direct-dict sweep."""
+        from lararium.render import (
+            _SCENE_AFFINITY_LINE, _SCENE_NO_SCENE, _SCENE_STANCE_LINE, _SCENE_TITLE,
+        )
+        phrases = (
+            list(_SCENE_TITLE.values())
+            + [line for by_stance in _SCENE_STANCE_LINE.values() for line in by_stance.values()]
+            + list(_SCENE_AFFINITY_LINE.values())
+            + [_SCENE_NO_SCENE]
+        )
+        self.assertTrue(phrases)
+        for phrase in phrases:
+            low = phrase.lower()
+            for banned in BANNED_FLAVOR:
+                self.assertNotIn(banned, low, f"{banned!r} leaked into {phrase!r}")
+
+    def test_scene_never_affects_growth(self):
+        """AC-S3-7: two pets identical except one has scene set and one has
+        it None grow identically at every step."""
+        plain = default_state()
+        with_scene = default_state() | {"scene": "vigil"}
+        for event in ([{"type": t} for t in E.ALL] * 5):
+            plain = transition(plain, event)
+            with_scene = transition(with_scene, event)
+            self.assertEqual(plain["bond"], with_scene["bond"])
+            self.assertEqual(plain["stage"], with_scene["stage"])
+            self.assertEqual(plain["milestones"], with_scene["milestones"])
+            self.assertEqual(plain["sessions"], with_scene["sessions"])
 
 
 if __name__ == "__main__":

@@ -121,5 +121,79 @@ class ForbiddenKeys(unittest.TestCase):
         self.assertFalse(FORBIDDEN_KEYS & default_state().keys())
 
 
+class IdentityField(unittest.TestCase):
+    """v1.7 S2: `adult_form` is optional, str|None only."""
+
+    def test_adult_form_is_optional(self):
+        """AC-S2-1: a state holding every _REQUIRED key but no adult_form
+        key validates cleanly."""
+        minimal = {
+            "schema_version": 1,
+            "name": "Lar",
+            "stage": STAGES[0],
+            "mood": DEFAULT_MOOD,
+            "bond": 0,
+            "points": 0,
+            "cosmetics": [],
+            "milestones": 0,
+            "sessions": 0,
+        }
+        self.assertEqual(set(minimal.keys()), set(_REQUIRED))
+        self.assertNotIn("adult_form", minimal)
+        validate(minimal)  # must not raise InvalidState
+
+    def test_default_state_adult_form_defaults_to_none(self):
+        state = default_state()
+        self.assertIn("adult_form", state)
+        self.assertIsNone(state["adult_form"])
+        validate(state)
+
+    def test_validate_rejects_nonstr_adult_form(self):
+        """AC-S2-2: adult_form that is neither a str nor None raises."""
+        for bad in (42, 3.5, True, False, [], {}, ("x",)):
+            with self.assertRaises(InvalidState):
+                validate(default_state() | {"adult_form": bad})
+        # A real str, and None, are both fine.
+        validate(default_state() | {"adult_form": "steady"})
+        validate(default_state() | {"adult_form": None})
+
+
+class RitualField(unittest.TestCase):
+    """v1.7 S3: `scene` is optional, str|None only."""
+
+    def test_scene_is_optional(self):
+        """AC-S3-1: a state holding every _REQUIRED key but no scene key
+        validates cleanly."""
+        minimal = {
+            "schema_version": 1,
+            "name": "Lar",
+            "stage": STAGES[0],
+            "mood": DEFAULT_MOOD,
+            "bond": 0,
+            "points": 0,
+            "cosmetics": [],
+            "milestones": 0,
+            "sessions": 0,
+        }
+        self.assertEqual(set(minimal.keys()), set(_REQUIRED))
+        self.assertNotIn("scene", minimal)
+        validate(minimal)  # must not raise InvalidState
+
+    def test_default_state_scene_defaults_to_none(self):
+        state = default_state()
+        self.assertIn("scene", state)
+        self.assertIsNone(state["scene"])
+        validate(state)
+
+    def test_validate_rejects_nonstr_scene(self):
+        """AC-S3-2: scene that is neither a str nor None raises."""
+        for bad in (42, 3.5, True, False, [], {}, ("x",)):
+            with self.assertRaises(InvalidState):
+                validate(default_state() | {"scene": bad})
+        # A real str, and None, are both fine.
+        validate(default_state() | {"scene": "arrival"})
+        validate(default_state() | {"scene": None})
+
+
 if __name__ == "__main__":
     unittest.main()

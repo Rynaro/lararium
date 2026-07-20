@@ -1,6 +1,6 @@
 """Apply an optional-joy action to the pet and print a warm confirmation.
 
-Usage:  python3 -m lararium.action {feed|play|pet|shop|buy|mute|unmute} [arg]
+Usage:  python3 -m lararium.action {feed|play|pet|shop|buy|mute|unmute|scene} [arg]
 
 ``feed``/``play``/``pet`` act on the pet's *state* (all penalty-free: ``feed``
 and ``play`` are small delights that cheer the pet and silently add a few
@@ -14,6 +14,11 @@ an invitation, never a number to save toward. ``buy <item>`` (AC-SH-3/AC-SH-4)
 reuses the existing ``SPEND`` event (silently deducts + grants, no-op when
 unaffordable or already owned) and, per the frozen spec, then applies
 ``EQUIP`` so a freshly-bought cosmetic shows immediately (AC-SH-5).
+
+``scene`` (v1.7 Ritual, AC-S3-8/AC-S3-9) is a pure, read-only pull -- exactly
+like ``pet``/``shop``: it renders the standing transition-scene vignette (or a
+warm no-scene line) and NEVER saves; the scene marker itself is only ever set
+by `transition` at the existing session-boundary seams.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from . import config as C
 from . import cosmetics as SHOP
 from . import events as E
 from .render import checkin, creature_for
+from .render import scene as render_scene
 from .storage import load, save
 from .transition import transition
 
@@ -103,6 +109,8 @@ def do(action: str, arg: str = None) -> str:
         after = _buy(before, item)
         save(after)
         return _buy_message(item, before, after)
+    if action == "scene":
+        return render_scene(load())  # read-only pull (shop pattern) -- never saves
     if action not in _EVENT:
         return checkin(load())  # unknown/"pet" -> a warm read-only check-in
     state = transition(load(), {"type": _EVENT[action]})

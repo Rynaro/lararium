@@ -17,7 +17,7 @@ import datetime
 import os
 import unicodedata
 
-from . import cosmetics
+from . import composite, cosmetics
 
 # Placeholder creature art by life stage (a real sprite set is a later phase).
 _CREATURE = {
@@ -39,23 +39,18 @@ _ADULT_VARIANTS = {
 }
 
 
-def _adult_variant_key(state) -> str:
-    milestones = state.get("milestones", 0) or 0
-    sessions = state.get("sessions", 0) or 0
-    bond = state.get("bond", 0) or 0
-    if bond >= 80 and milestones and sessions:
-        return "bonded"
-    if milestones >= (sessions + 1) * 2:
-        return "highflyer"
-    if sessions > milestones:
-        return "nightowl"
-    return "steady"
-
-
 def creature_for(state) -> str:
+    """The pet's glyph for its current stage -- for an adult, the crystallized
+    ``adult_form`` (v1.7 Identity) if one is stamped, else the live
+    ``composite.adult_variant`` derivation (a pre-v1.7 adult, or one this very
+    event just grew into, before `transition` has had a chance to stamp it).
+    An unknown/stale adult_form id degrades to `_DEFAULT_CREATURE`, same
+    graceful-degradation discipline as `equipped` (AC-SH-6).
+    """
     stage = state.get("stage")
     if stage == "adult":
-        return _ADULT_VARIANTS.get(_adult_variant_key(state), _DEFAULT_CREATURE)
+        variant = state.get("adult_form") or composite.adult_variant(state)
+        return _ADULT_VARIANTS.get(variant, _DEFAULT_CREATURE)
     return _CREATURE.get(stage, _DEFAULT_CREATURE)
 
 
@@ -66,6 +61,13 @@ def _quiet() -> bool:
 
 def _wish_suffix(state, quiet: bool) -> str:
     return " ☕?" if state.get("wish") and not quiet else ""
+
+
+def _scene_suffix(state, quiet: bool) -> str:
+    """A tiny, passive ``✦?`` marker that a transition-scene is standing --
+    mirrors `_wish_suffix` exactly: mute/quiet-suppressed, ignorable forever,
+    never the scene body itself (that only opens on the pull, `scene()`)."""
+    return " ✦?" if state.get("scene") and not quiet else ""
 
 
 def _equipped_glyph(state) -> str:
@@ -196,10 +198,12 @@ def statusline(state, columns=None, now=None, muted=False, quiet_hours=None, war
     """One compact, calm line: ``<creature><cosmetic> <name> <accent> <feeling>``.
 
     A brief ``✨`` marks a just-happened evolution; a soft ``☕?`` is a standing,
-    ignorable invitation. If ``equipped`` names a known cosmetic (AC-SH-6), its
-    glyph is glued right after the creature -- purely decorative, never a
-    score or a price. Width-aware: only the phrase is trimmed on overflow --
-    the creature, cosmetic, name, sparkle, and invitation always survive.
+    ignorable invitation, and a tiny ``✦?`` (v1.7 Ritual) marks a standing
+    transition-scene, opened only via the ``scene()`` pull -- never here. If
+    ``equipped`` names a known cosmetic (AC-SH-6), its glyph is glued right
+    after the creature -- purely decorative, never a score or a price.
+    Width-aware: only the phrase is trimmed on overflow -- the creature,
+    cosmetic, name, sparkle, invitation, and scene marker always survive.
     Never raises.
 
     ``muted`` is the hard off-switch (AC-S2-2): when true the pet line is
@@ -221,11 +225,18 @@ def statusline(state, columns=None, now=None, muted=False, quiet_hours=None, war
         phrase = _phrase(mood)
         sep = f" {_accent(mood)} "
         wish = _wish_suffix(state, quiet)
-        line = f"{head}{sep}{phrase}{wish}"
+        scene_marker = _scene_suffix(state, quiet)
+        line = f"{head}{sep}{phrase}{wish}{scene_marker}"
         if columns and columns > 0 and _cellwidth(line) > columns:
-            budget = columns - _cellwidth(head) - _cellwidth(wish) - _cellwidth(sep) - 1
+            budget = (
+                columns - _cellwidth(head) - _cellwidth(wish)
+                - _cellwidth(scene_marker) - _cellwidth(sep) - 1
+            )
             trimmed = phrase[:budget].rstrip() if budget > 0 else ""
-            line = f"{head}{sep}{trimmed}…{wish}" if trimmed else f"{head}{wish}"
+            line = (
+                f"{head}{sep}{trimmed}…{wish}{scene_marker}"
+                if trimmed else f"{head}{wish}{scene_marker}"
+            )
         return line
     except Exception:
         return _FALLBACK_LINE
@@ -255,6 +266,81 @@ def checkin(state) -> str:
         return "\n".join(lines)
     except Exception:
         return f"{_FALLBACK_LINE}."
+
+
+# --- v1.7 S3: the Ritual scene vignette --------------------------------------
+#
+# A small, fixed, flavor-only vignette per standing transition-scene id
+# (transition._SCENES), *flavored* by the pure composite-state substrate's
+# `stance`/`affinity` -- identity-reflecting flavor, done purely, never via a
+# scorer weight and never via a count (see composite.py). Present-tense only;
+# no "welcome back / missed / behind" framing -- fixed phrases, banned-vocab
+# swept in tests/test_invariants.py::SceneIsSafe.
+
+_SCENE_TITLE = {
+    "arrival": "🏛 a quiet arrival",
+    "farewell": "🏛 a soft goodbye",
+    "vigil": "🏛 keeping vigil",
+}
+
+_SCENE_STANCE_LINE = {
+    "arrival": {
+        "settling": "Lar blinks awake, still settling into the world.",
+        "growing": "Lar stretches, curious what today will bring.",
+        "steady": "Lar settles in right beside you, steady as ever.",
+        "spirited": "Lar bounds in, full of spark for whatever's next.",
+        "bonded": "Lar leans in close the moment you arrive.",
+    },
+    "farewell": {
+        "settling": "Lar tucks in for a quiet rest, unhurried.",
+        "growing": "Lar curls up, already looking forward to next time.",
+        "steady": "Lar settles down calmly, content with the day.",
+        "spirited": "Lar gives one last happy hop before resting.",
+        "bonded": "Lar stays close for one last quiet moment before rest.",
+    },
+    "vigil": {
+        "settling": "Lar waits patiently nearby, small and calm.",
+        "growing": "Lar keeps a curious eye on the wait with you.",
+        "steady": "Lar sits steady company while it runs.",
+        "spirited": "Lar paces about, cheerfully eager for the result.",
+        "bonded": "Lar stays right by your side through the wait.",
+    },
+}
+
+_SCENE_AFFINITY_LINE = {
+    "acquainted": "You two are just getting to know each other.",
+    "companionable": "A companionable quiet settles between you.",
+    "close": "A close, easy quiet settles between you.",
+    "inseparable": "The kind of quiet that only comes from a long time together.",
+}
+
+_SCENE_NO_SCENE = "🏛 no scene standing right now — just a calm, ordinary moment together."
+
+
+def scene(state) -> str:
+    """A 2-6 line flavor vignette for the standing transition-scene.
+
+    Keyed to ``state["scene"]`` and flavored by
+    ``composite.derive(state)["stance"]``/``["affinity"]`` -- fixed phrases
+    only, never a count, never a timestamp. A no-scene state, or an unknown
+    scene id, degrades to a warm one-liner rather than an error. Pure and
+    read-only: never mutates or saves anything (see ``action.do("scene")``).
+    """
+    try:
+        state = state if isinstance(state, dict) else {}
+        scene_id = state.get("scene")
+        stance_lines = _SCENE_STANCE_LINE.get(scene_id)
+        if not stance_lines:
+            return _SCENE_NO_SCENE
+        derived = composite.derive(state)
+        stance_line = stance_lines.get(derived["stance"], stance_lines["steady"])
+        affinity_line = _SCENE_AFFINITY_LINE.get(
+            derived["affinity"], _SCENE_AFFINITY_LINE["acquainted"]
+        )
+        title = _SCENE_TITLE.get(scene_id, "🏛 a small scene")
+        return "\n".join([title, f"   {stance_line}", f"   {affinity_line}"])
+    except Exception:
+        return _SCENE_NO_SCENE
 
 
 def _cellwidth(text: str) -> int:

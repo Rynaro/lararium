@@ -25,6 +25,7 @@ from __future__ import annotations
 import copy
 import datetime
 
+from . import composite
 from . import events as E
 from .growth import apply_growth
 from .model import LOG_CAP, MOODS, SESSION_WARMTH_CAP, validate
@@ -42,6 +43,16 @@ _BOND = {
     E.PET: 1,
     E.FEED: 1,
     E.PLAY: 1,
+}
+
+# v1.7 Ritual: a standing transition-scene marker set at existing session
+# boundary seams ONLY -- no new hook, no new event const. Refreshed each
+# boundary; standing otherwise; never decremented, never a count. Read by
+# render.scene()/action.do("scene") -- a pure pull, never auto-pushed.
+_SCENES = {
+    E.SESSION_START: "arrival",
+    E.IDLE: "farewell",
+    E.LONG_RUN: "vigil",
 }
 
 
@@ -237,6 +248,12 @@ def transition(state: dict, event) -> dict:
     new.setdefault("presence", 0)
     new.setdefault("log", [])
 
+    # v1.7 fields, backfilled with the exact same discipline: an older
+    # in-memory state that predates Identity/Ritual simply gains them at
+    # their neutral default of None.
+    new.setdefault("adult_form", None)
+    new.setdefault("scene", None)
+
     if etype == E.SPEND:
         # The one place points can go down -- an explicit, user-chosen
         # purchase. Guarded (the "BUY guard"): unaffordable OR already-owned
@@ -280,11 +297,31 @@ def transition(state: dict, event) -> dict:
     elif etype in (E.FEED, E.PLAY):
         new["wish"] = None
 
+    # v1.7 Ritual: a small, warm scene *becomes available* at the seams that
+    # already fire (SessionStart / SessionEnd->IDLE / long_run). Refreshed
+    # each boundary; standing (never cleared) otherwise -- read only by a
+    # pull surface (render.scene / action.do("scene")), never auto-pushed.
+    if etype in _SCENES:
+        new["scene"] = _SCENES[etype]
+
     new["last_event"] = etype
 
     prev_stage = new["stage"]
     apply_growth(new)                    # may advance stage; never regress
     new["evolved"] = new["stage"] != prev_stage   # transient reveal flag
+
+    # v1.7 Identity: crystallize `adult_form` the moment a pet first becomes an
+    # adult (bond >= 50) -- and lazily backfill it for any pre-v1.7 adult on
+    # its next event (OPEN-1), since a pre-v1.7 file's adult_form loads as
+    # None either way. FORWARD-ONLY like `stage`, not write-once like
+    # `first_seen` (OPEN-4): once crystallized, the base persona may deepen
+    # EXACTLY ONCE into the rare "bonded" variant if bond later reaches 80+;
+    # it never regresses and never leaves "bonded" once there.
+    if new["stage"] == "adult":
+        if new.get("adult_form") is None:
+            new["adult_form"] = composite.adult_variant(new)
+        elif new["adult_form"] != "bonded" and composite.adult_variant(new) == "bonded":
+            new["adult_form"] = "bonded"   # one-way deepening only
 
     # v1.5 S3: append a warm, fixed flavor line for genuine shared "moments"
     # only (and one for an evolution that just happened). Bounded to LOG_CAP,
