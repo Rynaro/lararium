@@ -27,7 +27,7 @@ import datetime
 
 from . import events as E
 from .growth import apply_growth
-from .model import DEFAULT_MOOD, validate
+from .model import LOG_CAP, MOODS, SESSION_WARMTH_CAP, validate
 
 # Points granted for positive moments (never negative).
 _POINTS = {E.WIN: 3, E.FEED: 1, E.PLAY: 2}
@@ -55,8 +55,9 @@ def _clock() -> str:
     return datetime.date.today().isoformat()
 
 
-# Mood each event settles the pet into. Every value is in model.MOODS; none is
-# harmful. Unknown events fall through to DEFAULT_MOOD ("calm").
+# The canonical base mood per event -- kept as the reference table the v1.5
+# blended `score_mood` builds on (see `_BASE_MOOD`). Every value is in
+# model.MOODS; none is harmful. Ambient/unknown events settle to "calm".
 _MOOD = {
     E.SESSION_START: "curious",
     E.LONG_RUN: "cozy",
@@ -67,6 +68,134 @@ _MOOD = {
     E.PLAY: "happy",
     E.IDLE: "calm",
 }
+
+# --- v1.5 S2: the blended mood scorer -------------------------------------
+#
+# A weighted argmax over model.MOODS so the calm/idle expression reads as a
+# companion, not a lookup table -- while the two comfort-critical moods stay
+# PINNED (a win always cheers, a setback always reassures) so the scorer's
+# blast radius never reaches them. Pure: no clock, no randomness, no I/O.
+_W_EVENT = 3   # the event's own base mood is the strongest single pull
+_W_WARM = 2    # the ephemeral session warmth
+_W_CTX = 1     # the (optional) context-window fullness
+_W_HIST = 1    # a gentle afterglow from the previous event
+
+# The base mood each event pulls toward. IDLE / unknown / EQUIP / a no-op SPEND
+# deliberately have NO entry -> they are fully ambient-driven (this is exactly
+# where the mapping stops being trivially learnable).
+_BASE_MOOD = {
+    E.SESSION_START: "curious",
+    E.LONG_RUN: "cozy",
+    E.PET: "content",
+    E.FEED: "happy",
+    E.PLAY: "happy",
+}
+
+# Comfort moods that must never be blended away (a P0 "feeling heard" guarantee).
+_PINNED = {E.WIN: "cheering", E.SETBACK: "reassuring"}
+
+
+def _warm_mood(warmth: int) -> str:
+    """The single mood a given session_warmth (0..cap) leans toward.
+
+    Rising warmth walks calm -> content -> cozy -> sleepy; the top bucket is the
+    only path that activates the otherwise-orphan ``sleepy`` mood.
+    """
+    if warmth <= 2:
+        return "calm"
+    if warmth <= 5:
+        return "content"
+    if warmth <= 8:
+        return "cozy"
+    return "sleepy"
+
+
+def _coerce_pct(pct):
+    """A hostile-safe read of an optional context percentage.
+
+    ``None`` / non-numeric / ``NaN`` / infinite all collapse to ``None`` ("no
+    signal") so the scorer degrades gracefully and never raises -- S2 is fully
+    functional before S4 ever wires a real value.
+    """
+    try:
+        value = float(pct)
+    except (TypeError, ValueError):
+        return None
+    if value != value or value in (float("inf"), float("-inf")):  # NaN / +-inf
+        return None
+    return value
+
+
+def _clamp_warmth(warmth) -> int:
+    try:
+        warmth = int(warmth)
+    except (TypeError, ValueError):
+        return 0
+    if warmth < 0:
+        return 0
+    return min(warmth, SESSION_WARMTH_CAP)
+
+
+def score_mood(state, event) -> str:
+    """Pick the pet's next mood: pinned for comfort events, blended otherwise.
+
+    Pure; the return value is ALWAYS a member of model.MOODS and never a harmful
+    mood. Ties resolve to the earliest mood in MOODS declaration order. Reads
+    ``state["last_event"]``, which at call time still holds the PRIOR event
+    (transition sets the new one only after the mood is chosen) -- so history is
+    genuine recency, not the event we are reacting to right now.
+    """
+    etype = event.get("type") if isinstance(event, dict) else None
+    if etype in _PINNED:
+        return _PINNED[etype]
+
+    pct = _coerce_pct(event.get("context_pct") if isinstance(event, dict) else None)
+    warm_bucket = _warm_mood(_clamp_warmth(state.get("session_warmth", 0) or 0))
+    last_event = state.get("last_event")
+    base = _BASE_MOOD.get(etype)   # may be None -> fully ambient-driven
+
+    best, best_score = MOODS[0], None
+    for mood in MOODS:
+        score = 0
+        if base is not None and mood == base:
+            score += _W_EVENT
+        if mood == warm_bucket:
+            score += _W_WARM
+        if pct is not None:
+            if pct >= 75 and mood in ("cozy", "sleepy"):
+                score += _W_CTX          # winding down: cozy/sleepy
+            elif 40 <= pct < 75 and mood == "content":
+                score += _W_CTX
+            elif pct < 40 and mood == "curious":
+                score += _W_CTX          # fresh context
+        if last_event == E.WIN and mood == "happy":
+            score += _W_HIST             # afterglow of a win
+        elif last_event in (E.FEED, E.PLAY, E.PET) and mood == "content":
+            score += _W_HIST
+        # Strict '>' keeps the earliest MOODS-order mood on a tie.
+        if best_score is None or score > best_score:
+            best, best_score = mood, score
+    return best
+
+
+# --- v1.5 S3: the bounded, flavor-only narrative log -----------------------
+#
+# A small rolling buffer of fixed, warm phrases -- never a counter, never a
+# timestamp, never a "you were away / you missed / you should" ledger. Only
+# genuine shared "moments" append; ambient/no-op events do not, which keeps it
+# both bounded and meaningful.
+_LOG_LINE = {
+    E.WIN: "cheered a win with you",
+    E.SETBACK: "kept steady company through a rough patch",
+    E.FEED: "shared a little snack",
+    E.PLAY: "had a quick play",
+    E.SESSION_START: "settled in for a new session",
+}
+
+
+def _append_log(log, line: str) -> list:
+    """Roll ``line`` onto ``log``, keeping at most LOG_CAP entries (oldest drop)."""
+    return (log or [])[-(LOG_CAP - 1):] + [line]
 
 
 def transition(state: dict, event) -> dict:
@@ -99,6 +228,15 @@ def transition(state: dict, event) -> dict:
     # backfill-safe -- same discipline as `first_seen` above.
     new.setdefault("equipped", None)
 
+    # v1.5 ambient fields, backfilled with the exact same discipline: an older
+    # in-memory state that predates the soft tick simply gains them at their
+    # neutral defaults. `presence` is NEVER reset here -- it is the lifetime,
+    # monotonic clock; only `tick` ever grows it.
+    new.setdefault("last_observed_at", None)
+    new.setdefault("session_warmth", 0)
+    new.setdefault("presence", 0)
+    new.setdefault("log", [])
+
     if etype == E.SPEND:
         # The one place points can go down -- an explicit, user-chosen
         # purchase. Guarded (the "BUY guard"): unaffordable OR already-owned
@@ -114,7 +252,7 @@ def transition(state: dict, event) -> dict:
                 new["cosmetics"].append(item)
             new["mood"] = "happy"        # a purchase is a small delight
         else:
-            new["mood"] = _MOOD.get(etype, DEFAULT_MOOD)  # no-op -> neutral, never a penalty
+            new["mood"] = score_mood(new, event)  # no-op -> ambient/neutral, never a penalty
     elif etype == E.EQUIP:
         # Purely decorative: only ever points `equipped` at an item already
         # owned; never grants ownership and never touches points, bond,
@@ -123,9 +261,9 @@ def transition(state: dict, event) -> dict:
         item = event.get("item")
         if item and item in new["cosmetics"]:
             new["equipped"] = item
-        new["mood"] = _MOOD.get(etype, DEFAULT_MOOD)
+        new["mood"] = score_mood(new, event)
     else:
-        new["mood"] = _MOOD.get(etype, DEFAULT_MOOD)   # unknown -> calm (safe)
+        new["mood"] = score_mood(new, event)   # ambient-driven; unknown -> calm (safe)
 
     # A gentle, never-decaying invitation. Set once per session; fulfilled (and
     # only ever fulfilled -- never punished) by an optional feed/play. If it is
@@ -133,6 +271,12 @@ def transition(state: dict, event) -> dict:
     new.setdefault("wish", None)
     if etype == E.SESSION_START:
         new["wish"] = "treat"
+        # Fresh-session init (NOT a decay): session_warmth begins each session
+        # at 0, in the very same breath the pet gets a fresh wish. It is never
+        # surfaced as a number, never compared across sessions, and touches no
+        # counter -- it reads exactly like a fresh session's fresh mood. The
+        # lifetime `presence` clock is deliberately left untouched here.
+        new["session_warmth"] = 0
     elif etype in (E.FEED, E.PLAY):
         new["wish"] = None
 
@@ -141,6 +285,15 @@ def transition(state: dict, event) -> dict:
     prev_stage = new["stage"]
     apply_growth(new)                    # may advance stage; never regress
     new["evolved"] = new["stage"] != prev_stage   # transient reveal flag
+
+    # v1.5 S3: append a warm, fixed flavor line for genuine shared "moments"
+    # only (and one for an evolution that just happened). Bounded to LOG_CAP,
+    # flavor-only -- never a counter, never a timestamp, never a regret ledger,
+    # and it never touches bond/points/milestones/sessions/stage.
+    if etype in _LOG_LINE:
+        new["log"] = _append_log(new.get("log"), _LOG_LINE[etype])
+    if new["evolved"]:
+        new["log"] = _append_log(new.get("log"), "grew a little")
 
     validate(new)                        # the result is always a safe pet
     return new

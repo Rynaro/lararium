@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from lararium import events as E
-from lararium.hook import _event_for
+from lararium.hook import LONG_RUN_MS, _event_for
 
 
 class EventMapping(unittest.TestCase):
@@ -65,6 +65,66 @@ class EventMapping(unittest.TestCase):
             {"hook_event_name": "PostToolUse"},
         ):
             self.assertIsNone(_event_for(payload), payload)
+
+
+class RicherSignals(unittest.TestCase):
+    """Story S4: context_pct on every event + the revived long_run signal."""
+
+    def test_hook_extracts_context_pct(self):
+        """AC-S4-1: a payload carrying context_window.used_percentage -> event."""
+        payload = {
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": "pytest"},
+            "tool_output": {"exit_code": 0},
+            "context_window": {"used_percentage": 55},
+        }
+        event = _event_for(payload)
+        self.assertEqual(event["type"], E.WIN)
+        self.assertEqual(event["context_pct"], 55)
+
+    def test_hook_context_pct_defaults_none(self):
+        """AC-S4-2: a payload with no context_window -> context_pct is None."""
+        payload = {
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": "pytest"},
+            "tool_output": {"exit_code": 0},
+        }
+        event = _event_for(payload)
+        self.assertIsNone(event.get("context_pct"))
+
+    def test_hook_emits_long_run_on_duration(self):
+        """AC-S4-3: a neutral tool that ran >= LONG_RUN_MS emits long_run."""
+        long_neutral = {
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Read",
+            "cost": {"total_duration_ms": LONG_RUN_MS},
+        }
+        self.assertEqual(_event_for(long_neutral), {"type": E.LONG_RUN})
+
+        # Below the threshold, or with no duration, it stays neutral (None).
+        short_neutral = {
+            "hook_event_name": "PostToolUse", "tool_name": "Read",
+            "cost": {"total_duration_ms": 5_000},
+        }
+        self.assertIsNone(_event_for(short_neutral))
+        self.assertIsNone(_event_for({"hook_event_name": "PostToolUse", "tool_name": "Read"}))
+
+        # A check command that ran long still classifies to its real result first.
+        long_check = {
+            "hook_event_name": "PostToolUse", "tool_name": "Bash",
+            "tool_input": {"command": "pytest"}, "tool_output": {"exit_code": 0},
+            "cost": {"total_duration_ms": LONG_RUN_MS * 2},
+        }
+        self.assertEqual(_event_for(long_check), {"type": E.WIN})
+
+        # A hostile duration degrades to neutral, never raises.
+        hostile = {
+            "hook_event_name": "PostToolUse", "tool_name": "Read",
+            "cost": {"total_duration_ms": "forever"},
+        }
+        self.assertIsNone(_event_for(hostile))
 
 
 class HookRoundTrip(unittest.TestCase):

@@ -50,6 +50,14 @@ def load(path: str = None) -> dict:
         # older file simply has no shop yet -- it stays a valid, unmodified
         # pet, and `equipped` shows up as null until the user buys/equips.
         state.setdefault("equipped", None)
+        # The v1.5 "soft tick" ambient fields follow the exact same discipline:
+        # a pre-v1.5 file has none of them, loads intact (bond/stage untouched),
+        # and they simply appear at their neutral defaults. `presence` starts at
+        # its lifetime floor (0), `session_warmth` fresh (0), no observation yet.
+        state.setdefault("last_observed_at", None)
+        state.setdefault("session_warmth", 0)
+        state.setdefault("presence", 0)
+        state.setdefault("log", [])
         return state
     except (OSError, ValueError, InvalidState):
         # OSError: missing/unreadable. ValueError: bad JSON. InvalidState: unsafe.

@@ -43,6 +43,16 @@ FORBIDDEN_KEYS = frozenset(
 DEFAULT_MOOD = "calm"
 DEFAULT_NAME = "Lar"  # a nod to the Lares, the small gods of the household
 
+# v1.5 "soft tick" caps. These are additive-only ceilings, never decay floors.
+# `session_warmth` is a small ephemeral, per-session accumulator (0..10) that is
+# re-initialised to 0 on SESSION_START (a fresh-session init, never a decay).
+# `presence` is a lifetime, strictly monotonic count of accumulated soft-tick
+# units -- a large sanity ceiling only (it never resets, never decrements). The
+# rolling narrative `log` is a bounded flavor-only buffer.
+SESSION_WARMTH_CAP = 10
+PRESENCE_CAP = 100000
+LOG_CAP = 5
+
 
 def default_state(name: str = DEFAULT_NAME) -> dict:
     """A fresh pet: an egg, calm, with everything to grow into and nothing to lose."""
@@ -61,6 +71,10 @@ def default_state(name: str = DEFAULT_NAME) -> dict:
         "evolved": False,     # transient: True only on the event that grew a stage
         "first_seen": None,   # write-once ISO-8601 "together since" date (optional)
         "equipped": None,     # optional owned-cosmetic id shown decoratively (or None)
+        "session_warmth": 0,  # ephemeral per-session accumulator (0..cap); resets at session start
+        "presence": 0,        # lifetime, strictly monotonic soft-tick count (never resets)
+        "last_observed_at": None,  # epoch int stamped at an entrypoint; consumed only as scalar elapsed
+        "log": [],            # bounded, flavor-only rolling narrative buffer (never a ledger)
     }
 
 
@@ -87,7 +101,25 @@ _REQUIRED = frozenset(
 # `equipped` (s3, the cosmetic shop) follows the exact same discipline: a
 # purely decorative, optional pointer at an owned cosmetic id, never required,
 # so a pre-s3 state.json still validates and backfills cleanly.
-_OPTIONAL = frozenset({"last_event", "wish", "evolved", "first_seen", "equipped"})
+#
+# The v1.5 ambient fields (`session_warmth`, `presence`, `last_observed_at`,
+# `log`) follow the SAME discipline and MUST stay optional: requiring any of
+# them would make validate() reject every pre-v1.5 state.json and reset the pet
+# to egg -- the exact harm this project bans. They are backfilled on load.
+_OPTIONAL = frozenset(
+    {"last_event", "wish", "evolved", "first_seen", "equipped",
+     "session_warmth", "presence", "last_observed_at", "log"}
+)
+
+# v1.5 ambient counters, each with an inclusive (floor, cap). When present they
+# must be a plain int inside range -- this closes the "optional fields are
+# unvalidated" gap so a corrupt/hostile ambient value is rejected, not silently
+# trusted. `presence` never decreases; `session_warmth` only ever drops via the
+# fresh-session reset in transition, never with elapsed.
+_AMBIENT = {
+    "session_warmth": (0, SESSION_WARMTH_CAP),
+    "presence": (0, PRESENCE_CAP),
+}
 
 
 def validate(state) -> None:
@@ -116,3 +148,24 @@ def validate(state) -> None:
 
     if not isinstance(state["cosmetics"], list):
         raise InvalidState("cosmetics must be a list")
+
+    # v1.5 ambient cap/floor group. Optional, but when present must be a plain
+    # int inside [floor, cap] -- never a bool, never out of range. This is the
+    # structural guarantee that no ambient field can hold a decay/overflow value.
+    for key, (floor, cap) in _AMBIENT.items():
+        if key in state:
+            value = state[key]
+            if not isinstance(value, int) or isinstance(value, bool) or value < floor or value > cap:
+                raise InvalidState(f"{key} must be int in [{floor},{cap}], got {value!r}")
+
+    if "last_observed_at" in state and state["last_observed_at"] is not None:
+        stamp = state["last_observed_at"]
+        if not isinstance(stamp, int) or isinstance(stamp, bool) or stamp < 0:
+            raise InvalidState(
+                f"last_observed_at must be a non-negative int epoch or None, got {stamp!r}"
+            )
+
+    if "log" in state:
+        log = state["log"]
+        if not isinstance(log, list) or len(log) > LOG_CAP or not all(isinstance(x, str) for x in log):
+            raise InvalidState("log must be a list of at most LOG_CAP strings")

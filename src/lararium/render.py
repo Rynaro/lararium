@@ -169,7 +169,30 @@ def _accent(mood) -> str:
     return _MOOD_ACCENT.get(mood, _DEFAULT_ACCENT)
 
 
-def statusline(state, columns=None, now=None, muted=False, quiet_hours=None) -> str:
+# Which soft feeling a derived session warmth reads as, when the pet is at rest.
+# Same buckets the mood scorer uses -- calm -> content -> cozy -> sleepy.
+_WARMTH_MOOD = ((2, "calm"), (5, "content"), (8, "cozy"))
+
+
+def _display_mood(mood, warmth):
+    """The feeling to *show*, given an optional derived session ``warmth``.
+
+    Purely a display choice (never written back): when the stored mood is the
+    neutral resting ``calm``, a warmer session may be shown a touch cozier
+    (calm -> content -> cozy -> sleepy) so a long, quiet session reads as lived-in
+    rather than static. When ``warmth`` is ``None`` -- the render-layer default,
+    and every non-statusline caller -- the stored mood is shown verbatim, so this
+    is fully backward-compatible. A number is never shown; only the feeling.
+    """
+    if warmth is None or mood != "calm":
+        return mood
+    for ceiling, soft in _WARMTH_MOOD:
+        if warmth <= ceiling:
+            return soft
+    return "sleepy"
+
+
+def statusline(state, columns=None, now=None, muted=False, quiet_hours=None, warmth=None) -> str:
     """One compact, calm line: ``<creature><cosmetic> <name> <accent> <feeling>``.
 
     A brief ``✨`` marks a just-happened evolution; a soft ``☕?`` is a standing,
@@ -194,7 +217,7 @@ def statusline(state, columns=None, now=None, muted=False, quiet_hours=None) -> 
         spark = " ✨" if state.get("evolved") else ""
         cosmetic = _equipped_glyph(state)
         head = f"{creature_for(state)}{cosmetic} {name}{spark}"
-        mood = state.get("mood")
+        mood = _display_mood(state.get("mood"), warmth)
         phrase = _phrase(mood)
         sep = f" {_accent(mood)} "
         wish = _wish_suffix(state, quiet)
@@ -223,6 +246,12 @@ def checkin(state) -> str:
         continuity = _continuity_phrase(state)
         if continuity:
             lines.append(f"   {continuity}")
+        # v1.5 S3: a warm "lately" line for the /lar.pet surface only -- the most
+        # recent shared moment, never a count, never a ledger. The statusline
+        # deliberately never shows this (it stays minimal).
+        log = state.get("log") or []
+        if log:
+            lines.append(f"   lately — {log[-1]}.")
         return "\n".join(lines)
     except Exception:
         return f"{_FALLBACK_LINE}."

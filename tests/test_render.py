@@ -193,6 +193,38 @@ class Render(unittest.TestCase):
         s = default_state() | {"equipped": item_id, "wish": "treat", "mood": "happy"}
         self.assertEqual(statusline(s, muted=True), "")
 
+    # --- AC-S3-6: /lar.pet surfaces the most recent flavor line -------------
+    def test_checkin_surfaces_log(self):
+        s = default_state() | {"log": ["shared a little snack", "cheered a win with you"]}
+        text = checkin(s)
+        self.assertIn("lately", text.lower())
+        self.assertIn("cheered a win with you", text)   # the MOST recent line
+        self.assertNotIn("shared a little snack", text) # not older ones
+
+    def test_checkin_without_log_stays_short(self):
+        # An empty log adds no "lately" line -- a fresh pet's check-in is unchanged.
+        text = checkin(default_state())
+        self.assertNotIn("lately", text.lower())
+        self.assertEqual(len(text.splitlines()), 2)
+
+    # --- AC-S3-7: the statusline never shows a log entry --------------------
+    def test_statusline_omits_log(self):
+        marker = "cheered a win with you"
+        s = default_state() | {"log": [marker], "mood": "cheering"}
+        line = statusline(s)
+        self.assertNotIn(marker, line)
+        self.assertNotIn("lately", line.lower())
+
+    # --- S1: the optional read-only warmth kwarg is backward-compatible -----
+    def test_statusline_warmth_kwarg_is_display_only_and_optional(self):
+        calm = default_state()  # stored mood "calm"
+        # Default (no warmth) is byte-identical to today's render.
+        self.assertEqual(statusline(calm), statusline(calm, warmth=None))
+        # A warm session reads cozier for a resting pet -- but never a number.
+        warm_line = statusline(calm, warmth=10)
+        self.assertIn("Lar", warm_line)
+        self.assertFalse(any(ch.isdigit() for ch in warm_line))
+
 
 if __name__ == "__main__":
     unittest.main()
