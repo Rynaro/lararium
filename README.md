@@ -30,6 +30,10 @@ The pet now has a **gentle sense of time within a session**. An internal clock (
 
 Your companion now has a stable, forward-only identity that crystallizes as you grow together. Once your bond reaches 50, an adult form settles — shaped by how you two work into an eagle 🦅, an owl 🦉, or a balanced companion 🐦 — and at bond ≥ 80 it can deepen exactly once into the rarest form of all, the bonded dove 🕊, never regressing. A gentle ✦? ritual marker arrives quietly on your statusline at natural session boundaries (arriving, wrapping up, or a long wait), echoing the existing ☕? wish marker (suppressed under mute and quiet-hours). At `/lar.scene`, pull a brief warm vignette witnessing a moment together, or read "no scene standing" and move on — the scene is read-only, never writes state, can never be missed. Still zero numbers, zero guilt, zero demands.
 
+## What's new in v1.8
+
+Your companion now offers *aspiration without obligation*: a fifth adult form, the artisan 🦢 — a patient, careful soul shaped by a long, matched history of wins and sessions; a collection of eight little keepsakes discovered only by how you work together; a small autonomous idle-life that quietly advances during your away-gaps (surfaced only at `/lar.pet`, never the statusline); and a self-set intention that your companion holds and celebrates, but never tracks, scores, or nags about. Four new optional commands — `/lar.keepsakes`, `/lar.goal` (with `done` and `clear` subcommands), plus deeper, richer scene vignettes — all read-only pulls, never interrupting. No decay, no streaks, no "behind" states: the hard-tested guarantee holds. Still zero numbers, zero guilt, zero demands.
+
 ## Install
 
 **Prerequisites:** `jq`, `python3` (3.8+), and Claude Code (v2.1+).
@@ -59,6 +63,8 @@ Every command is **optional** and penalty-free to ignore forever. `/lar.mute` is
 | `/lar.play` | Play for a moment — another micro-joy, zero metrics or pressure |
 | `/lar.breather` | Take a ~45-second breathing beat together — opt-in, dismissible anytime |
 | `/lar.scene` | Open a warm vignette from your companion at a natural session boundary — witness a moment together |
+| `/lar.keepsakes` | See the little things Lar has discovered along the way — found-only, no count, just warm reminders |
+| `/lar.goal` | Hold, show, or celebrate a self-set intention (e.g., `/lar.goal ship the parser`, `/lar.goal done`) — a witness, never a nag |
 | `/lar.mute` | Silence the pet line entirely — a true off-switch, zero penalty to leave it on forever |
 | `/lar.unmute` | Bring the muted pet back |
 | `/lar.shop` | See treats the pet could enjoy — no prices shown, no pressure to buy |
@@ -73,13 +79,13 @@ Every command is **optional** and penalty-free to ignore forever. `/lar.mute` is
 - Just failed → **reassuring** ("that one was tricky — we'll get it"), never blamed
 - Idle/typing → **calm** default, never demanding
 
-**Growth** happens slowly, always forward, shaped by your style: a win-heavy run grows into an eagle 🦅, a presence-heavy one into an owl 🦉, and a steady companion into a balanced form 🐦. This adult form crystallizes once your bond reaches 50 — and if your history together runs deep (bond ≥ 80), it can deepen a single time into the rarest of all, the bonded dove 🕊. There is no way to stunt or lose growth.
+**Growth** happens slowly, always forward, shaped by your style: a win-heavy run grows into an eagle 🦅, a presence-heavy one into an owl 🦉, a steady companion into a balanced form 🐦, a long matched history into an artisan 🦢, and a deep history together into the rarest of all, the bonded dove 🕊. This adult form crystallizes once your bond reaches 50 — and if your history together runs deep (bond ≥ 80), it can deepen a single time into the bonded dove, never regressing. There is no way to stunt or lose growth.
 
 **The architecture** is minimal:
 - **Statusline** reads `state.json` and renders the pet + mood. Runs on every session event; zero added latency.
 - **Non-blocking hooks** (SessionStart, SessionEnd, PostToolUse on Bash) classify test/build results and update mood atomically. All are `async: true`, exit 0, and live off the critical path.
 - **Slash commands** let you feed/play/check in at wait-seams for small joys, or mute entirely if you prefer.
-- **State engine** is pure Python (stdlib only, tested with 208 unit tests + 22 shell tests) — behavior is verifiable without the Claude Code harness.
+- **State engine** is pure Python (stdlib only, tested with 268 unit tests + 25 shell tests) — behavior is verifiable without the Claude Code harness.
 
 ## The hard rules (the soul of the project)
 
@@ -97,15 +103,15 @@ The test here: *fires during flow? → no. · Can you ignore it forever, zero pe
 
 **Run tests:**
 ```bash
-make test        # 208 Python tests
-make test-sh     # 22 shell/bats tests
+make test        # 268 Python tests
+make test-sh     # 25 shell/bats tests
 make check       # both
 ```
 
-The codebase is **16 stdlib-only Python modules** (`src/lararium/`); no runtime dependencies by design. The state engine is pure and testable without the Claude Code harness. The v1.5 "soft tick" game loop and v1.7 identity + ritual substrate together add pull-based ambient state, identity crystallization, and ritual anchoring — fully covered by 81 new test cases (v1.5: 27, v1.7: 54).
+The codebase is **16 stdlib-only Python modules** (`src/lararium/`); no runtime dependencies by design. The state engine is pure and testable without the Claude Code harness. The v1.5 "soft tick" game loop, v1.7 identity + ritual substrate, and v1.8 aspiration + idle-life together add pull-based ambient state, identity crystallization, ritual anchoring, forward-only discovery, and self-set aspirations — fully covered by accumulating test cases across all phases.
 
 **Roadmap & design rationale** in `docs/` — deep reads if you're curious:
-- [`docs/roadmap.md`](docs/roadmap.md) — phased path, Phases 0–4 shipped plus v1.5 (soft-tick loop) and v1.7 (identity + ritual) (s1 continuity, s2 sprites/quiet-hours/hard-mute, s3 cosmetic shop all live; s4 OS notifications intentionally deferred as the one feature that could interrupt).
+- [`docs/roadmap.md`](docs/roadmap.md) — phased path, Phases 0–4 shipped plus v1.5 (soft-tick loop), v1.7 (identity + ritual), and v1.8 (aspiration + idle-life) (s1 continuity, s2 sprites/quiet-hours/hard-mute, s3 cosmetic shop all live; s4 OS notifications intentionally deferred as the one feature that could interrupt).
 - [`docs/knowledge-base.md`](docs/knowledge-base.md) — the why: evidence-backed design, tamagotchi mapping, the inversion from guilt to presence.
 
 The one thing **not** shipped: OS notifications (Phase 4 s4, blocked). Rationale: they are the highest acute-stress vector in the knowledge base, the harness matcher is unconfirmed, and failure would break the "never interrupt" rule. Phase 4's emotional goal (long-term companion) is already met by continuity (s1) and mute controls (s2).
