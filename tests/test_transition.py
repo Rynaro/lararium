@@ -189,6 +189,77 @@ class IdentityField(unittest.TestCase):
         self.assertIsNone(s["adult_form"])
 
 
+class KeepsakesField(unittest.TestCase):
+    """v1.8 U-B: `keepsakes` backfills forward-only, dual discipline."""
+
+    def test_transition_backfills_keepsakes(self):
+        """AC-B-12: a pre-v1.8 in-memory state carrying no keepsakes key
+        gets a list keepsakes value after transition."""
+        pre_v18 = {
+            "schema_version": 1, "name": "Lar", "stage": "child", "mood": "calm",
+            "bond": 5, "points": 1, "cosmetics": [], "milestones": 1, "sessions": 1,
+        }
+        self.assertNotIn("keepsakes", pre_v18)
+        after = transition(pre_v18, {"type": E.PET})
+        self.assertIsInstance(after["keepsakes"], list)
+
+    def test_keepsake_discovered_appends_reveal_line(self):
+        """A newly-earned keepsake appends the ONE fixed reveal line to log."""
+        earner = default_state() | {"sessions": 0, "milestones": 0}
+        after = transition(earner, {"type": E.SESSION_START})  # sessions -> 1
+        self.assertIn("first_light", after["keepsakes"])
+        self.assertIn("found a little keepsake worth keeping", after["log"])
+
+
+class AmbientField(unittest.TestCase):
+    """v1.8 U-C: `ambient` backfills, but transition NEVER sets it -- only
+    `tick` owns the write."""
+
+    def test_transition_backfills_ambient(self):
+        """AC-C-13: a pre-v1.8 in-memory state carrying no ambient key gets
+        an ambient key after transition."""
+        pre_v18 = {
+            "schema_version": 1, "name": "Lar", "stage": "child", "mood": "calm",
+            "bond": 5, "points": 1, "cosmetics": [], "milestones": 1, "sessions": 1,
+        }
+        self.assertNotIn("ambient", pre_v18)
+        after = transition(pre_v18, {"type": E.PET})
+        self.assertIn("ambient", after)
+        self.assertIsNone(after["ambient"])
+
+    def test_transition_never_sets_ambient(self):
+        """transition only ever backfills `ambient`; it never sets/changes a
+        real value -- that is `tick`'s job alone."""
+        for etype in E.ALL:
+            s = transition(default_state(), {"type": etype})
+            self.assertIsNone(s["ambient"])
+
+
+class GoalField(unittest.TestCase):
+    """v1.8 U-D: `goal` backfills, but transition NEVER reads or writes a
+    real value -- an inert passenger, only ever touched by action.do("goal")."""
+
+    def test_transition_backfills_goal(self):
+        """AC-D-13: a pre-v1.8 in-memory state carrying no goal key gets a
+        goal key after transition."""
+        pre_v18 = {
+            "schema_version": 1, "name": "Lar", "stage": "child", "mood": "calm",
+            "bond": 5, "points": 1, "cosmetics": [], "milestones": 1, "sessions": 1,
+        }
+        self.assertNotIn("goal", pre_v18)
+        after = transition(pre_v18, {"type": E.PET})
+        self.assertIn("goal", after)
+        self.assertIsNone(after["goal"])
+
+    def test_goal_survives_every_event_unchanged(self):
+        """A held goal is untouched by every event in the hostile soup --
+        only action.do("goal") ever mutates it."""
+        holding = default_state() | {"goal": "ship the parser refactor"}
+        for etype in E.ALL:
+            s = transition(holding, {"type": etype})
+            self.assertEqual(s["goal"], "ship the parser refactor")
+
+
 class BlendedMoodScorer(unittest.TestCase):
     """Story S2: the pinned comfort moods and the blended ambient moods."""
 

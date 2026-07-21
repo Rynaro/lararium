@@ -77,6 +77,26 @@ class CompositeBuckets(unittest.TestCase):
             composite.derive(default_state() | {"scene": "arrival"})["ritual_available"]
         )
 
+    # --- v1.8 U-A: expression widening (new adult personas) -----------------
+    def test_variant_stance_values_in_stances(self):
+        """AC-A-1: every composite._VARIANT_STANCE value is a member of STANCES."""
+        for persona, stance in composite._VARIANT_STANCE.items():
+            self.assertIn(stance, composite.STANCES, persona)
+
+    def test_stance_reflects_artisan_variant(self):
+        """A long, matched history of wins and sessions reads as "artisan"
+        (stance "focused") -- a new, rare persona carved out of the
+        pre-v1.8 default "steady" fallthrough zone."""
+        artisan = default_state() | {"stage": "adult", "milestones": 6, "sessions": 6}
+        self.assertEqual(composite.adult_variant(artisan), "artisan")
+        self.assertEqual(composite.derive(artisan)["stance"], "focused")
+
+    def test_artisan_does_not_shadow_existing_steady_fixture(self):
+        """The pre-v1.8 pinned "steady" fixture (milestones=1, sessions=1)
+        must still resolve to "steady", not "artisan"."""
+        steady = default_state() | {"stage": "adult", "milestones": 1, "sessions": 1}
+        self.assertEqual(composite.adult_variant(steady), "steady")
+
 
 class CompositePurity(unittest.TestCase):
     def test_composite_is_clockless(self):

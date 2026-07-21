@@ -215,7 +215,33 @@ Show the user the scene below and relay it warmly, exactly as it reads — a sma
 <sub>— 🏛 Lararium companion</sub>
 EOF
 
-echo "installed commands         -> /lar.pet /lar.feed /lar.play /lar.breather /lar.mute /lar.unmute /lar.shop /lar.buy /lar.scene"
+cat > "$claude_dir/commands/lar.keepsakes.md" <<EOF
+---
+description: See the little keepsakes Lar has found along the way
+author: Lararium (github.com/Rynaro/lararium)
+---
+
+Show the keepsakes listing below and relay it warmly, exactly as it reads — no numbers, no "N of M", nothing about what hasn't been found yet. Just what's actually there, warmly.
+
+!\`sh "$repo_dir/bin/action.sh" keepsakes\`
+
+<sub>— 🏛 Lararium companion</sub>
+EOF
+
+cat > "$claude_dir/commands/lar.goal.md" <<EOF
+---
+description: Hold, show, or celebrate a self-set intention with Lar, e.g. /lar.goal ship the parser refactor
+author: Lararium (github.com/Rynaro/lararium)
+---
+
+Run the goal command below and relay its output to the user warmly, exactly as it reads. Lar only ever *holds* and *celebrates* an intention — never tracks, scores, or nags about it. With no argument, this shows what's currently held (or that nothing is, which is completely fine). With \`done\`, it celebrates and clears — a warm, no-strings moment. With \`clear\`, it sets the intention aside gently — never framed as abandoned or failed. Any other text sets or replaces the held intention.
+
+!\`sh "$repo_dir/bin/action.sh" goal "\$ARGUMENTS"\`
+
+<sub>— 🏛 Lararium companion</sub>
+EOF
+
+echo "installed commands         -> /lar.pet /lar.feed /lar.play /lar.breather /lar.mute /lar.unmute /lar.shop /lar.buy /lar.scene /lar.keepsakes /lar.goal"
 
 echo
 echo "Done. Start a new Claude Code session (or refresh) to meet the pet."

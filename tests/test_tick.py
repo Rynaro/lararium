@@ -11,7 +11,14 @@ import unittest
 
 from lararium import default_state, validate
 from lararium.model import PRESENCE_CAP, SESSION_WARMTH_CAP
-from lararium.tick import MAX_ELAPSED_SECONDS, TICK_UNIT_SECONDS, _coerce_elapsed, tick
+from lararium.tick import (
+    AMBIENT_MOMENTS,
+    MAX_ELAPSED_SECONDS,
+    TICK_UNIT_SECONDS,
+    _coerce_elapsed,
+    _pick,
+    tick,
+)
 
 # Every way a wall-clock delta could arrive malformed at an entrypoint.
 HOSTILE_ELAPSED = [
@@ -91,6 +98,36 @@ class CoerceElapsed(unittest.TestCase):
 class TickIsClean(unittest.TestCase):
     def test_tick_result_validates(self):
         validate(tick(default_state(), MAX_ELAPSED_SECONDS))
+
+
+class AmbientField(unittest.TestCase):
+    """v1.8 U-C: ambient advances ONLY via a real credited gap."""
+
+    def test_tick_idempotent_at_zero_sets_no_ambient(self):
+        """AC-C-3: tick(state, 0) is deep-equal to the input, for any valid
+        (already fully-shaped) pet state -- `ambient` is never set, never
+        even backfilled, at zero elapsed. A truly minimal pre-v1.5 shape
+        (which pre-existingly always gains `session_warmth`/`presence`,
+        unrelated to v1.8) still never gains `ambient` at elapsed 0."""
+        for state in (default_state(), default_state() | {"ambient": "sunbeam_nap"}):
+            self.assertEqual(tick(state, 0), state)
+        minimal = {
+            "schema_version": 1, "name": "Lar", "stage": "egg", "mood": "calm",
+            "bond": 0, "points": 0, "cosmetics": [], "milestones": 0, "sessions": 0,
+        }
+        self.assertNotIn("ambient", tick(minimal, 0))
+
+    def test_ambient_set_only_when_units_credit(self):
+        """A real elapsed gap sets a known ambient moment; anything under
+        one tick unit sets none."""
+        just_under = tick(default_state(), TICK_UNIT_SECONDS - 1)
+        self.assertIsNone(just_under["ambient"])
+        exactly_one = tick(default_state(), TICK_UNIT_SECONDS)
+        self.assertIn(exactly_one["ambient"], AMBIENT_MOMENTS)
+
+    def test_pick_is_pure_and_deterministic(self):
+        self.assertEqual(_pick(5, 1), _pick(5, 1))
+        self.assertIn(_pick(5, 1), range(len(AMBIENT_MOMENTS)))
 
 
 if __name__ == "__main__":

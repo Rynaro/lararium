@@ -65,6 +65,18 @@ def load(path: str = None) -> dict:
         # call (OPEN-1), never reset here.
         state.setdefault("adult_form", None)
         state.setdefault("scene", None)
+        # v1.8 U-B: same discipline -- a pre-v1.8 file has no `keepsakes` at
+        # all; it loads intact (bond/stage/etc untouched) and simply appears
+        # at its neutral, empty default.
+        state.setdefault("keepsakes", [])
+        # v1.8 U-C: same discipline -- a pre-v1.8 file has no `ambient` at
+        # all; it loads intact and simply appears at its neutral default of
+        # None. Only `tick` ever sets it for real, on the next credited gap.
+        state.setdefault("ambient", None)
+        # v1.8 U-D: same discipline -- a pre-v1.8 file has no `goal` at all;
+        # it loads intact and simply appears at its neutral default of
+        # None. Only the explicit `/lar.goal` verb ever sets it.
+        state.setdefault("goal", None)
         return state
     except (OSError, ValueError, InvalidState):
         # OSError: missing/unreadable. ValueError: bad JSON. InvalidState: unsafe.

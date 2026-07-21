@@ -1,6 +1,6 @@
 """Apply an optional-joy action to the pet and print a warm confirmation.
 
-Usage:  python3 -m lararium.action {feed|play|pet|shop|buy|mute|unmute|scene} [arg]
+Usage:  python3 -m lararium.action {feed|play|pet|shop|buy|mute|unmute|scene|keepsakes|goal} [arg]
 
 ``feed``/``play``/``pet`` act on the pet's *state* (all penalty-free: ``feed``
 and ``play`` are small delights that cheer the pet and silently add a few
@@ -19,6 +19,18 @@ unaffordable or already owned) and, per the frozen spec, then applies
 like ``pet``/``shop``: it renders the standing transition-scene vignette (or a
 warm no-scene line) and NEVER saves; the scene marker itself is only ever set
 by `transition` at the existing session-boundary seams.
+
+``keepsakes`` (v1.8 U-B, AC-B-13) is a pure, read-only pull -- exactly like
+``scene``/``shop``: it renders the found-only keepsakes listing and NEVER
+saves; a keepsake is only ever discovered inside `transition`'s forward-only
+union, never here.
+
+``goal`` (v1.8 U-D) writes ``state.json`` DIRECTLY (load -> set/clear ->
+save), never through ``transition`` -- the pure engine never reads or writes
+a goal. No argument (or blank) is a read-only *show*; ``"done"`` celebrates
+and clears, strictly growth-neutral (zero counter change, so not completing
+one costs exactly nothing); ``"clear"`` sets it aside with a neutral,
+never-a-loss message; any other text sets/replaces it (length-capped).
 """
 
 from __future__ import annotations
@@ -29,9 +41,19 @@ from . import config as C
 from . import cosmetics as SHOP
 from . import events as E
 from .render import checkin, creature_for
+from .render import goal_celebration as render_goal_celebration
+from .render import goal_cleared as render_goal_cleared
+from .render import goal_set_ack as render_goal_set_ack
+from .render import goal_witness as render_goal_witness
+from .render import keepsakes as render_keepsakes
 from .render import scene as render_scene
 from .storage import load, save
 from .transition import transition
+
+# v1.8 U-D: a defensive length cap on a free-text goal -- applied only at
+# this action layer (not a `model.validate` shape concern, mirroring how
+# `log`/`keepsakes` cap their own shape, not their content).
+GOAL_CAP = 120
 
 _EVENT = {"feed": E.FEED, "play": E.PLAY}
 _MSG = {
@@ -97,6 +119,28 @@ def _buy_message(item: str, before: dict, after: dict) -> str:
     return f"{c} maybe next time — no rush, no penalty either way."
 
 
+def _goal(arg: str) -> str:
+    """Show / set / complete / clear the held goal -- a direct state.json
+    write (load -> set/clear -> save; save re-validates), NEVER through
+    `transition`: the pure engine never touches a goal.
+    """
+    text = (arg or "").strip()
+    if not text:
+        return render_goal_witness(load())  # read-only show -- never saves
+    if text == "done":
+        before = load()
+        save(before | {"goal": None})       # strictly growth-neutral (OPEN-4)
+        return render_goal_celebration(before)
+    if text == "clear":
+        before = load()
+        save(before | {"goal": None})
+        return render_goal_cleared(before)
+    state = load()
+    state = state | {"goal": text[:GOAL_CAP]}
+    save(state)
+    return render_goal_set_ack(state)
+
+
 def do(action: str, arg: str = None) -> str:
     if action in _MUTE_MSG:
         C.set_muted(action == "mute")  # a preference toggle, not a pet event
@@ -111,6 +155,10 @@ def do(action: str, arg: str = None) -> str:
         return _buy_message(item, before, after)
     if action == "scene":
         return render_scene(load())  # read-only pull (shop pattern) -- never saves
+    if action == "keepsakes":
+        return render_keepsakes(load())  # read-only pull (shop pattern) -- never saves
+    if action == "goal":
+        return _goal(arg)
     if action not in _EVENT:
         return checkin(load())  # unknown/"pet" -> a warm read-only check-in
     state = transition(load(), {"type": _EVENT[action]})

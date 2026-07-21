@@ -27,6 +27,28 @@ from .model import PRESENCE_CAP, SESSION_WARMTH_CAP, validate
 TICK_UNIT_SECONDS = 300      # 5 real minutes = 1 soft warmth/presence unit
 MAX_ELAPSED_SECONDS = 3600   # per-tick clamp: an away-gap credits <= 1h, never a penalty
 
+# v1.8 U-C: a fixed, small vocabulary of the pet's autonomous idle moments --
+# never a number, never a count, never a decay. Set ONLY when a real elapsed
+# gap credits >=1 unit (see `tick` below); a gap of 0 sets NOTHING, which is
+# what keeps `tick(state, 0) == state` sacred.
+AMBIENT_MOMENTS = (
+    "sunbeam_nap",
+    "tidied_corner",
+    "watched_cursor",
+    "windowsill_watch",
+    "hummed_along",
+    "stretched",
+)
+
+
+def _pick(presence: int, units: int) -> int:
+    """A pure, deterministic index into AMBIENT_MOMENTS -- no clock, no
+    randomness. Lifetime ``presence`` shapes which moment surfaces (a richer
+    idle life as presence accumulates); ``units`` adds a little variety
+    within a single credited gap.
+    """
+    return (presence + units) % len(AMBIENT_MOMENTS)
+
 
 def _coerce_elapsed(elapsed) -> int:
     """Clamp ``elapsed`` to ``[0, MAX_ELAPSED_SECONDS]``.
@@ -60,6 +82,15 @@ def tick(state: dict, elapsed) -> dict:
     presence = new.get("presence", 0) or 0
     new["session_warmth"] = min(SESSION_WARMTH_CAP, max(0, warmth) + units)
     new["presence"] = min(PRESENCE_CAP, max(0, presence) + units)
+
+    # v1.8 U-C: ambient life advances ONLY when a real elapsed gap credits
+    # >=1 unit -- gap-only-credits (red line 3). This is what keeps
+    # `tick(state, 0) == state` sacred: at zero units, `ambient` is left
+    # completely untouched (never even backfilled), and a hostile/huge/
+    # negative elapsed (which `_coerce_elapsed` clamps to 0 units) sets no
+    # ambient either. A marker refresh, never a count, never a decrement.
+    if units > 0:
+        new["ambient"] = AMBIENT_MOMENTS[_pick(new["presence"], units)]
 
     validate(new)                        # the result is always a safe pet
     return new
