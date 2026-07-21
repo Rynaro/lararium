@@ -86,3 +86,32 @@ teardown() {
   run jq -r '.scene' "$STATE"
   [ "$output" = "arrival" ]   # the pull never clears or mutates the marker
 }
+
+@test "keepsakes is a warm, read-only pull that never writes state and never a number" {
+  run sh -c 'sh bin/action.sh keepsakes'
+  [ "$status" -eq 0 ]
+  [[ -n "$output" ]]
+  [[ "$output" != *[0-9]* ]]
+  # a fresh pet has never had a state file written by this read-only pull
+  [ ! -s "$STATE" ]
+}
+
+@test "goal with no argument is a warm, read-only show and never a number" {
+  run sh -c 'sh bin/action.sh goal'
+  [ "$status" -eq 0 ]
+  [[ -n "$output" ]]
+  [[ "$output" != *[0-9]* ]]
+  [ ! -s "$STATE" ]
+}
+
+@test "goal sets, holds, and clears an intention" {
+  run sh -c 'sh bin/action.sh goal "ship the parser refactor"'
+  [ "$status" -eq 0 ]
+  run jq -r '.goal' "$STATE"
+  [ "$output" = "ship the parser refactor" ]
+
+  run sh -c 'sh bin/action.sh goal done'
+  [ "$status" -eq 0 ]
+  run jq -r '.goal' "$STATE"
+  [ "$output" = "null" ]
+}

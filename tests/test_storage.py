@@ -141,6 +141,35 @@ class Storage(unittest.TestCase):
         self.assertIsNone(loaded["adult_form"])
         self.assertIsNone(loaded["scene"])
 
+    def test_load_backfills_keepsakes(self):
+        """AC-B-11: a pre-v1.8 state.json carrying no keepsakes key loads
+        with the bond value unchanged from the file, and keepsakes appears
+        at its neutral, empty default."""
+        old_state = self._write_pre_phase4_state()  # no keepsakes key at all
+        loaded = load(self.path)
+        self.assertIn("keepsakes", loaded)
+        self.assertEqual(loaded["keepsakes"], [])
+        self.assertEqual(loaded["bond"], old_state["bond"])
+        self.assertEqual(loaded["stage"], old_state["stage"])
+
+    def test_load_backfills_ambient(self):
+        """AC-C-12: a pre-v1.8 state.json carrying no ambient key loads
+        with the loaded ambient value None."""
+        old_state = self._write_pre_phase4_state()  # no ambient key at all
+        loaded = load(self.path)
+        self.assertIn("ambient", loaded)
+        self.assertIsNone(loaded["ambient"])
+        self.assertEqual(loaded["bond"], old_state["bond"])
+
+    def test_load_backfills_goal(self):
+        """AC-D-12: a pre-v1.8 state.json carrying no goal key loads with
+        the loaded goal value None."""
+        old_state = self._write_pre_phase4_state()  # no goal key at all
+        loaded = load(self.path)
+        self.assertIn("goal", loaded)
+        self.assertIsNone(loaded["goal"])
+        self.assertEqual(loaded["bond"], old_state["bond"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -30,12 +30,15 @@ _CREATURE = {
 
 # The adult form is a pleasant surprise, lightly shaped by *how you tend to
 # work* -- never a grade. Win-heavy runs soar; long-presence runs settle in;
-# a long, deeply-shared history is its own quiet variant.
+# a long, deeply-shared history is its own quiet variant. v1.8 U-A adds
+# "artisan" -- a long, matched history of wins and sessions, patient and
+# careful -- with zero new mechanic (composite.adult_variant, unchanged seam).
 _ADULT_VARIANTS = {
     "highflyer": "🦅",   # many wins per session
     "nightowl": "🦉",    # shows up often, steady
     "bonded": "🕊",       # long, deeply shared history
     "steady": "🐦",      # a balanced companion
+    "artisan": "🦢",     # a long, matched history of wins and sessions
 }
 
 
@@ -242,6 +245,24 @@ def statusline(state, columns=None, now=None, muted=False, quiet_hours=None, war
         return _FALLBACK_LINE
 
 
+# --- v1.8 U-C: the ambient idle-life line ------------------------------------
+#
+# A fixed, present-tense phrase per tick.AMBIENT_MOMENTS id -- never "while
+# you were away / you missed / you should", always "while it was quiet"
+# (present-tense, never guilt-framed). Surfaced ONLY on the /lar.pet
+# check-in (never the statusline -- the status row stays terse, OPEN-5) and
+# ONLY when not muted/quiet (graceful retreat, same discipline as the wish
+# treat line and the scene/wish glyphs).
+_AMBIENT_LINE = {
+    "sunbeam_nap": "naps in a stray patch of sunlight",
+    "tidied_corner": "tidies its little corner of the desk",
+    "watched_cursor": "watches the cursor blink for a while",
+    "windowsill_watch": "keeps a quiet watch from the windowsill",
+    "hummed_along": "hums quietly along with the fan",
+    "stretched": "stretches, then curls back up contentedly",
+}
+
+
 def checkin(state) -> str:
     """A warm, low-key check-in for the /pet command (two short lines)."""
     try:
@@ -263,6 +284,17 @@ def checkin(state) -> str:
         log = state.get("log") or []
         if log:
             lines.append(f"   lately — {log[-1]}.")
+        # v1.8 U-C: a warm "while it was quiet" line for a recent ambient
+        # moment -- present-tense, mute-able, never on the statusline.
+        ambient_phrase = _AMBIENT_LINE.get(state.get("ambient"))
+        if ambient_phrase and not _quiet():
+            lines.append(f"   while it was quiet — Lar {ambient_phrase}.")
+        # v1.8 U-D: an optional, present-tense witness line for a held goal
+        # -- mute-able, NEVER a completion-status word (a held goal simply
+        # sits, warm and silent, until the user explicitly acts on it).
+        goal = _goal_text(state)
+        if goal and not _quiet():
+            lines.append(f"   {_GOAL_CHECKIN_PREFIX} {goal}.")
         return "\n".join(lines)
     except Exception:
         return f"{_FALLBACK_LINE}."
@@ -289,6 +321,7 @@ _SCENE_STANCE_LINE = {
         "growing": "Lar stretches, curious what today will bring.",
         "steady": "Lar settles in right beside you, steady as ever.",
         "spirited": "Lar bounds in, full of spark for whatever's next.",
+        "focused": "Lar arrives already turning something over, calm and focused.",
         "bonded": "Lar leans in close the moment you arrive.",
     },
     "farewell": {
@@ -296,6 +329,7 @@ _SCENE_STANCE_LINE = {
         "growing": "Lar curls up, already looking forward to next time.",
         "steady": "Lar settles down calmly, content with the day.",
         "spirited": "Lar gives one last happy hop before resting.",
+        "focused": "Lar wraps up thoughtfully, already turning over tomorrow's thread.",
         "bonded": "Lar stays close for one last quiet moment before rest.",
     },
     "vigil": {
@@ -303,6 +337,7 @@ _SCENE_STANCE_LINE = {
         "growing": "Lar keeps a curious eye on the wait with you.",
         "steady": "Lar sits steady company while it runs.",
         "spirited": "Lar paces about, cheerfully eager for the result.",
+        "focused": "Lar watches closely, quiet and absorbed in the work.",
         "bonded": "Lar stays right by your side through the wait.",
     },
 }
@@ -341,6 +376,126 @@ def scene(state) -> str:
         return "\n".join([title, f"   {stance_line}", f"   {affinity_line}"])
     except Exception:
         return _SCENE_NO_SCENE
+
+
+# --- v1.8 U-B: the keepsakes listing -----------------------------------------
+#
+# Mirrors action.shop_listing's discipline EXACTLY: found-only, never a
+# count, never an undiscovered blurb, never "locked"/"N of M". Absence is
+# silence; a keepsake found is simply, warmly, there.
+
+_KEEPSAKES_HEADER = "🗝  little keepsakes Lar has found along the way:"
+_KEEPSAKES_EMPTY = "🗝  nothing found just yet — these come around as you and Lar share more time."
+
+
+def keepsakes(state) -> str:
+    """A warm, read-only listing of ONLY the discovered keepsake ids.
+
+    No count, no "N of M", no undiscovered id or blurb -- an unknown id in
+    ``state["keepsakes"]`` (a stale/future catalog entry) simply degrades to
+    silence, same discipline as the rest of this module. Pure and read-only:
+    never mutates or saves anything (see ``action.do("keepsakes")``).
+    """
+    try:
+        state = state if isinstance(state, dict) else {}
+        found = state.get("keepsakes") or []
+        lines = [
+            f"   {composite.KEEPSAKES[kid]['glyph']} {composite.KEEPSAKES[kid]['blurb']}"
+            for kid in found
+            if kid in composite.KEEPSAKES
+        ]
+        if not lines:
+            return _KEEPSAKES_EMPTY
+        return "\n".join([_KEEPSAKES_HEADER, *lines])
+    except Exception:
+        return _KEEPSAKES_EMPTY
+
+
+# --- v1.8 U-D: the goal witness -----------------------------------------------
+#
+# A player-authored intention the pet HOLDS and CELEBRATES but never scores,
+# tracks, or nags. Non-completion is ALWAYS invisible: there is no phrase
+# anywhere below that shows a goal as pending, overdue, incomplete, behind,
+# or on a deadline. GOAL_STATUS_BANNED is the hard sweep gate for that
+# guarantee (tests/test_invariants.py::GoalIsAWitnessNeverAScore).
+
+GOAL_STATUS_BANNED = frozenset(
+    {"pending", "overdue", "incomplete", "unfinished", "deadline", "progress", "percent"}
+)
+
+_GOAL_NONE_LINE = "🕊  no intention set right now — /lar.goal <text> any time you like."
+_GOAL_HELD_PREFIX = "🕊  holding this with you —"
+_GOAL_SET_ACK_PREFIX = "🕊  got it — holding this with you:"
+_GOAL_CLEAR_LINE = "🕊  set aside — no strings attached, whenever a new one comes to mind."
+_GOAL_CELEBRATE_PREFIX = "🎉 a little celebration —"
+_GOAL_CELEBRATE_SUFFIX = "held well, marked warmly."
+_GOAL_CELEBRATE_NONE = (
+    "🎉 a little celebration anyway — no intention was being held, and that's completely fine."
+)
+_GOAL_CHECKIN_PREFIX = "keeping your intention in mind:"
+
+# Exposed as a flat tuple for the exhaustive banned-vocab sweep (mirrors
+# SceneIsSafe::test_scene_vocabulary_dicts_are_flavor_only) -- the FIXED
+# scaffolding only, never the user's own free-text goal.
+_GOAL_PHRASES = (
+    _GOAL_NONE_LINE,
+    _GOAL_HELD_PREFIX,
+    _GOAL_SET_ACK_PREFIX,
+    _GOAL_CLEAR_LINE,
+    _GOAL_CELEBRATE_PREFIX,
+    _GOAL_CELEBRATE_SUFFIX,
+    _GOAL_CELEBRATE_NONE,
+    _GOAL_CHECKIN_PREFIX,
+)
+
+
+def _goal_text(state):
+    goal = state.get("goal") if isinstance(state, dict) else None
+    return goal if isinstance(goal, str) and goal else None
+
+
+def goal_witness(state) -> str:
+    """A present-tense read of the held goal, or the neutral not-holding
+    line -- NEVER a completion-status word (GOAL_STATUS_BANNED). Pure and
+    read-only: never mutates or saves anything (see ``action.do("goal")``).
+    """
+    try:
+        goal = _goal_text(state)
+        if not goal:
+            return _GOAL_NONE_LINE
+        return f"{_GOAL_HELD_PREFIX} {goal}"
+    except Exception:
+        return _GOAL_NONE_LINE
+
+
+def goal_set_ack(state) -> str:
+    """Acknowledge a freshly set/replaced goal -- warm, present-tense."""
+    try:
+        goal = _goal_text(state)
+        if not goal:
+            return _GOAL_NONE_LINE
+        return f"{_GOAL_SET_ACK_PREFIX} {goal}"
+    except Exception:
+        return _GOAL_NONE_LINE
+
+
+def goal_cleared(before) -> str:
+    """A neutral "set aside" line -- never framed as loss/failure, the same
+    mute-message discipline as ``action._MUTE_MSG``."""
+    return _GOAL_CLEAR_LINE
+
+
+def goal_celebration(before) -> str:
+    """A warm, strictly growth-neutral celebration vignette for a completed
+    goal (OPEN-4): the caller never changes bond/points/milestones/sessions
+    for this -- not completing a goal costs exactly nothing."""
+    try:
+        goal = _goal_text(before)
+        if not goal:
+            return _GOAL_CELEBRATE_NONE
+        return f'{_GOAL_CELEBRATE_PREFIX} "{goal}" — {_GOAL_CELEBRATE_SUFFIX}'
+    except Exception:
+        return _GOAL_CELEBRATE_NONE
 
 
 def _cellwidth(text: str) -> int:

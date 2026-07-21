@@ -53,6 +53,17 @@ SESSION_WARMTH_CAP = 10
 PRESENCE_CAP = 100000
 LOG_CAP = 5
 
+# v1.8 U-B: the forward-only keepsake catalog lives in composite.py (the pure
+# discovery home), but model.py must not import it -- composite.py already
+# imports FROM model.py (STAGES), so a model->composite import would be
+# circular. KEEPSAKES_CAP is instead a plain, hand-kept constant, exactly
+# len(composite.KEEPSAKES); composite.py imports this constant back and
+# asserts its catalog matches it at import time, so the two can never drift
+# silently. `keepsakes` validation checks SHAPE only (a within-cap list of
+# strings), exactly like the `log` branch -- catalog membership is enforced
+# by the append path (transition.py) and the invariant sweep, not here.
+KEEPSAKES_CAP = 8
+
 
 def default_state(name: str = DEFAULT_NAME) -> dict:
     """A fresh pet: an egg, calm, with everything to grow into and nothing to lose."""
@@ -77,6 +88,9 @@ def default_state(name: str = DEFAULT_NAME) -> dict:
         "log": [],            # bounded, flavor-only rolling narrative buffer (never a ledger)
         "adult_form": None,   # v1.7: crystallized adult persona id, forward-only (or None)
         "scene": None,        # v1.7: standing transition-scene marker id (or None)
+        "keepsakes": [],      # v1.8 U-B: append-only, deduped, catalog-bounded discovery ids
+        "ambient": None,      # v1.8 U-C: most-recent autonomous idle moment id, set only by tick (or None)
+        "goal": None,         # v1.8 U-D: player-authored intention, an inert passenger (or None)
     }
 
 
@@ -115,10 +129,16 @@ _REQUIRED = frozenset(
 # nullable standing marker (like `wish`/`equipped`). Neither may EVER become
 # `_REQUIRED` -- that would reject every pre-v1.7 state.json and reset an
 # existing pet to egg.
+#
+# The v1.8 fields follow the SAME discipline too, and none may EVER become
+# `_REQUIRED`: `keepsakes` is an append-only, deduped, catalog-bounded list
+# (like `cosmetics`/`log`); `ambient` is a nullable standing marker (like
+# `scene`); `goal` is a nullable free-text passenger the pure engine never
+# reads (like `wish`, but never fulfilled/cleared by the engine itself).
 _OPTIONAL = frozenset(
     {"last_event", "wish", "evolved", "first_seen", "equipped",
      "session_warmth", "presence", "last_observed_at", "log",
-     "adult_form", "scene"}
+     "adult_form", "scene", "keepsakes", "ambient", "goal"}
 )
 
 # v1.5 ambient counters, each with an inclusive (floor, cap). When present they
@@ -195,3 +215,32 @@ def validate(state) -> None:
         scene = state["scene"]
         if not isinstance(scene, str):
             raise InvalidState(f"scene must be a str or None, got {scene!r}")
+
+    # v1.8 U-B: `keepsakes` mirrors the `log` branch exactly -- SHAPE only (a
+    # list of at most KEEPSAKES_CAP strings). Catalog membership is enforced
+    # by the append path (transition.py) and the invariant sweep, never here.
+    if "keepsakes" in state:
+        keepsakes = state["keepsakes"]
+        if (
+            not isinstance(keepsakes, list)
+            or len(keepsakes) > KEEPSAKES_CAP
+            or not all(isinstance(x, str) for x in keepsakes)
+        ):
+            raise InvalidState("keepsakes must be a list of at most KEEPSAKES_CAP strings")
+
+    # v1.8 U-C: `ambient` is a nullable standing marker -- same discipline as
+    # `scene`/`adult_form`, not a counter, so no _AMBIENT entry. Only `tick`
+    # ever sets it (and only when a real elapsed gap credits >=1 unit).
+    if "ambient" in state and state["ambient"] is not None:
+        ambient = state["ambient"]
+        if not isinstance(ambient, str):
+            raise InvalidState(f"ambient must be a str or None, got {ambient!r}")
+
+    # v1.8 U-D: `goal` is a nullable free-text passenger -- same discipline
+    # as `scene`/`ambient`, not a counter, so no _AMBIENT entry. The pure
+    # engine (transition/tick/score_mood) never reads it; only the explicit
+    # `/lar.goal` verb ever writes it.
+    if "goal" in state and state["goal"] is not None:
+        goal = state["goal"]
+        if not isinstance(goal, str):
+            raise InvalidState(f"goal must be a str or None, got {goal!r}")

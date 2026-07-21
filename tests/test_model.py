@@ -6,6 +6,7 @@ from lararium import default_state, validate
 from lararium.model import (
     DEFAULT_MOOD,
     FORBIDDEN_KEYS,
+    KEEPSAKES_CAP,
     LOG_CAP,
     PRESENCE_CAP,
     SESSION_WARMTH_CAP,
@@ -193,6 +194,124 @@ class RitualField(unittest.TestCase):
         # A real str, and None, are both fine.
         validate(default_state() | {"scene": "arrival"})
         validate(default_state() | {"scene": None})
+
+
+class KeepsakesField(unittest.TestCase):
+    """v1.8 U-B: `keepsakes` is optional, a within-cap list of strings --
+    shape-only, mirroring the `log` branch exactly (catalog membership is
+    enforced elsewhere: the append path + the invariant sweep)."""
+
+    def test_keepsakes_is_optional(self):
+        """AC-B-1: a state holding every _REQUIRED key but no keepsakes key
+        validates cleanly."""
+        minimal = {
+            "schema_version": 1,
+            "name": "Lar",
+            "stage": STAGES[0],
+            "mood": DEFAULT_MOOD,
+            "bond": 0,
+            "points": 0,
+            "cosmetics": [],
+            "milestones": 0,
+            "sessions": 0,
+        }
+        self.assertEqual(set(minimal.keys()), set(_REQUIRED))
+        self.assertNotIn("keepsakes", minimal)
+        validate(minimal)  # must not raise InvalidState
+
+    def test_default_state_keepsakes_defaults_to_empty_list(self):
+        state = default_state()
+        self.assertIn("keepsakes", state)
+        self.assertEqual(state["keepsakes"], [])
+        validate(state)
+
+    def test_validate_rejects_bad_keepsakes(self):
+        """AC-B-2: a keepsakes value that is not a within-cap list of
+        catalog-string ids raises -- shape only, exactly like `log`."""
+        with self.assertRaises(InvalidState):
+            validate(default_state() | {"keepsakes": ["x"] * (KEEPSAKES_CAP + 1)})
+        with self.assertRaises(InvalidState):
+            validate(default_state() | {"keepsakes": [1, 2]})
+        with self.assertRaises(InvalidState):
+            validate(default_state() | {"keepsakes": "not a list"})
+        # A full-but-legal (shape-wise) keepsakes list is fine.
+        validate(default_state() | {"keepsakes": ["a", "b"]})
+
+
+class AmbientField(unittest.TestCase):
+    """v1.8 U-C: `ambient` is optional, str|None only -- same discipline as
+    `scene`/`adult_form`."""
+
+    def test_ambient_is_optional(self):
+        """AC-C-1: a state holding every _REQUIRED key but no ambient key
+        validates cleanly."""
+        minimal = {
+            "schema_version": 1,
+            "name": "Lar",
+            "stage": STAGES[0],
+            "mood": DEFAULT_MOOD,
+            "bond": 0,
+            "points": 0,
+            "cosmetics": [],
+            "milestones": 0,
+            "sessions": 0,
+        }
+        self.assertEqual(set(minimal.keys()), set(_REQUIRED))
+        self.assertNotIn("ambient", minimal)
+        validate(minimal)  # must not raise InvalidState
+
+    def test_default_state_ambient_defaults_to_none(self):
+        state = default_state()
+        self.assertIn("ambient", state)
+        self.assertIsNone(state["ambient"])
+        validate(state)
+
+    def test_validate_rejects_nonstr_ambient(self):
+        """AC-C-2: ambient that is neither a str nor None raises."""
+        for bad in (42, 3.5, True, False, [], {}, ("x",)):
+            with self.assertRaises(InvalidState):
+                validate(default_state() | {"ambient": bad})
+        # A real str, and None, are both fine.
+        validate(default_state() | {"ambient": "sunbeam_nap"})
+        validate(default_state() | {"ambient": None})
+
+
+class GoalField(unittest.TestCase):
+    """v1.8 U-D: `goal` is optional, str|None only -- an inert passenger,
+    same shape discipline as `scene`/`ambient`."""
+
+    def test_goal_is_optional(self):
+        """AC-D-1: a state holding every _REQUIRED key but no goal key
+        validates cleanly."""
+        minimal = {
+            "schema_version": 1,
+            "name": "Lar",
+            "stage": STAGES[0],
+            "mood": DEFAULT_MOOD,
+            "bond": 0,
+            "points": 0,
+            "cosmetics": [],
+            "milestones": 0,
+            "sessions": 0,
+        }
+        self.assertEqual(set(minimal.keys()), set(_REQUIRED))
+        self.assertNotIn("goal", minimal)
+        validate(minimal)  # must not raise InvalidState
+
+    def test_default_state_goal_defaults_to_none(self):
+        state = default_state()
+        self.assertIn("goal", state)
+        self.assertIsNone(state["goal"])
+        validate(state)
+
+    def test_validate_rejects_nonstr_goal(self):
+        """AC-D-2: goal that is neither a str nor None raises."""
+        for bad in (42, 3.5, True, False, [], {}, ("x",)):
+            with self.assertRaises(InvalidState):
+                validate(default_state() | {"goal": bad})
+        # A real str, and None, are both fine.
+        validate(default_state() | {"goal": "ship the parser refactor"})
+        validate(default_state() | {"goal": None})
 
 
 if __name__ == "__main__":

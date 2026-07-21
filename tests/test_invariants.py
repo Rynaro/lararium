@@ -10,10 +10,13 @@ import itertools
 import unittest
 
 from lararium import composite, cosmetics, default_state, events as E, transition
-from lararium.model import FORBIDDEN_KEYS, LOG_CAP, MOODS, stage_index, validate
+from lararium.model import KEEPSAKES_CAP, FORBIDDEN_KEYS, LOG_CAP, MOODS, stage_index, validate
+from lararium.render import GOAL_STATUS_BANNED, checkin, goal_witness
+from lararium.render import _GOAL_PHRASES
+from lararium.render import keepsakes as render_keepsakes
 from lararium.render import scene as render_scene
-from lararium.tick import MAX_ELAPSED_SECONDS, tick
-from lararium.transition import _SCENES, score_mood
+from lararium.tick import AMBIENT_MOMENTS, MAX_ELAPSED_SECONDS, tick
+from lararium.transition import _KEEPSAKE_LOG_LINE, _SCENES, score_mood
 
 # Every real event, plus deliberately hostile / malformed ones.
 HOSTILE = [
@@ -211,6 +214,25 @@ class IdentityCrystallizes(unittest.TestCase):
             self.assertEqual(plain["milestones"], stamped["milestones"])
             self.assertEqual(plain["sessions"], stamped["sessions"])
 
+    def test_new_variants_are_cosmetics_immune(self):
+        """AC-A-3 (v1.8 U-A): two adult pets identical except one owns and
+        equips every cosmetic crystallize the SAME adult_form once driven --
+        new personas (like "artisan") read no cosmetics either, mirroring
+        CosmeticsNeverAffectGrowth."""
+        plain = default_state() | {
+            "stage": "adult", "bond": 55, "milestones": 6, "sessions": 6,
+        }
+        decked = default_state() | {
+            "stage": "adult", "bond": 55, "milestones": 6, "sessions": 6,
+            "cosmetics": list(cosmetics.CATALOG),
+            "equipped": next(iter(cosmetics.CATALOG)),
+        }
+        validate(decked)
+        plain_after = transition(plain, {"type": E.PET})
+        decked_after = transition(decked, {"type": E.PET})
+        self.assertEqual(plain_after["adult_form"], decked_after["adult_form"])
+        self.assertEqual(plain_after["adult_form"], "artisan")
+
     def test_pre_v17_adult_lazily_crystallizes_without_reset(self):
         """OPEN-1: a pre-v1.7 adult (adult_form absent entirely, the on-disk
         shape before this field existed) crystallizes on its next event --
@@ -286,14 +308,16 @@ class SoftTickIsDecayFree(unittest.TestCase):
                 _assert_safe(self, out)
 
     def test_tick_preserves_forbidden_absence(self):
-        """AC-S1-8: no FORBIDDEN key post-tick; any key tick adds is ambient."""
+        """AC-S1-8 / AC-C-4 (v1.8 U-C extends this): no FORBIDDEN key post-tick;
+        the only keys tick may add to a minimal state are session_warmth,
+        presence, or ambient, for every elapsed in the elapsed soup."""
         minimal = {"schema_version": 1, "name": "Lar", "stage": "egg", "mood": "calm",
                    "bond": 0, "points": 0, "cosmetics": [], "milestones": 0, "sessions": 0}
         for elapsed in ELAPSED_SOUP:
             out = tick(minimal, elapsed)
             self.assertFalse(FORBIDDEN_KEYS & out.keys())
             added = set(out.keys()) - set(minimal.keys())
-            self.assertLessEqual(added, {"session_warmth", "presence"}, elapsed)
+            self.assertLessEqual(added, {"session_warmth", "presence", "ambient"}, elapsed)
 
     def test_presence_is_monotonic_under_sweep(self):
         """AC-S1-9: presence never decreases across interleaved transition+tick."""
@@ -610,6 +634,239 @@ class SceneIsSafe(unittest.TestCase):
             self.assertEqual(plain["stage"], with_scene["stage"])
             self.assertEqual(plain["milestones"], with_scene["milestones"])
             self.assertEqual(plain["sessions"], with_scene["sessions"])
+
+
+# --- v1.8 U-B: keepsakes (forward-only discovery) ---------------------------
+
+
+class KeepsakesAreForwardOnly(unittest.TestCase):
+    """v1.8 U-B: the keepsakes discovery field is provably forward-only,
+    catalog-bounded, deduped, growth-neutral, and no-count/flavor-only --
+    mirrors SceneIsSafe/CosmeticsNeverAffectGrowth."""
+
+    def test_keepsakes_never_shrink(self):
+        """AC-B-3: from a pet with keepsakes already earned, every single
+        event in the hostile soup returns a keepsakes set that is a
+        superset of the input's (mirrors
+        NoDecayNoDeath.test_no_single_event_can_reduce_bond_or_kill)."""
+        base = default_state() | {
+            "stage": "adult", "bond": 60, "milestones": 6, "sessions": 6,
+        }
+        base = transition(base, {"type": E.PET})  # earn an initial batch
+        before = set(base["keepsakes"])
+        self.assertTrue(before)
+        for event in EVENT_SOUP:
+            after = transition(base, event)
+            self.assertTrue(before <= set(after["keepsakes"]), event)
+
+    def test_keepsakes_all_known_ids(self):
+        """AC-B-4: every keepsakes entry after any transition over the
+        hostile soup is a member of the fixed keepsake catalog."""
+        state = default_state()
+        for combo in itertools.product(EVENT_SOUP, repeat=3):
+            for event in combo:
+                state = transition(state, event)
+                for kid in state["keepsakes"]:
+                    self.assertIn(kid, composite.KEEPSAKES)
+
+    def test_keepsakes_bounded(self):
+        """AC-B-5: len(state["keepsakes"]) is at most model.KEEPSAKES_CAP
+        across the full event sweep."""
+        state = default_state()
+        for combo in itertools.product(EVENT_SOUP, repeat=3):
+            for event in combo:
+                state = transition(state, event)
+                self.assertLessEqual(len(state["keepsakes"]), KEEPSAKES_CAP)
+
+    def test_keepsakes_deduped(self):
+        """AC-B-6: no keepsakes entry is duplicated across the full event
+        sweep."""
+        state = default_state()
+        for combo in itertools.product(EVENT_SOUP, repeat=3):
+            for event in combo:
+                state = transition(state, event)
+                self.assertEqual(len(state["keepsakes"]), len(set(state["keepsakes"])))
+
+    def test_keepsakes_never_affect_growth(self):
+        """AC-B-7: two pets identical except one starts with a FULL
+        keepsakes list grow identically -- keepsakes carries zero growth
+        weight (mirrors CosmeticsNeverAffectGrowth/SceneIsSafe)."""
+        plain = default_state()
+        full = default_state() | {"keepsakes": sorted(composite.KEEPSAKES)}
+        validate(full)
+        for event in ([{"type": t} for t in E.ALL] * 5):
+            plain = transition(plain, event)
+            full = transition(full, event)
+            self.assertEqual(plain["bond"], full["bond"])
+            self.assertEqual(plain["stage"], full["stage"])
+            self.assertEqual(plain["milestones"], full["milestones"])
+            self.assertEqual(plain["sessions"], full["sessions"])
+
+    def test_keepsakes_listing_shows_no_number(self):
+        """AC-B-8: render.keepsakes output contains no digit, for any
+        discovered subset -- the exact test_shop.py::test_no_balance_shown
+        discipline."""
+        ids = sorted(composite.KEEPSAKES)
+        for i in range(len(ids) + 1):
+            text = render_keepsakes(default_state() | {"keepsakes": ids[:i]})
+            self.assertFalse(any(ch.isdigit() for ch in text), text)
+
+    def test_keepsakes_listing_hides_undiscovered(self):
+        """AC-B-9: a partial collection renders no undiscovered blurb (the
+        shop "absent & silent" rule)."""
+        ids = sorted(composite.KEEPSAKES)
+        held = ids[: len(ids) // 2] or ids[:1]
+        missing = [kid for kid in ids if kid not in held]
+        self.assertTrue(missing)
+        text = render_keepsakes(default_state() | {"keepsakes": held})
+        for kid in missing:
+            self.assertNotIn(composite.KEEPSAKES[kid]["blurb"], text)
+
+    def test_keepsakes_listing_is_flavor_only(self):
+        """AC-B-10: render.keepsakes output over every discovered subset,
+        AND the fixed discovery reveal line, contain no BANNED_FLAVOR
+        token."""
+        ids = sorted(composite.KEEPSAKES)
+        texts = [render_keepsakes(default_state())]
+        for i in range(1, len(ids) + 1):
+            texts.append(render_keepsakes(default_state() | {"keepsakes": ids[:i]}))
+        for text in texts:
+            low = text.lower()
+            for banned in BANNED_FLAVOR:
+                self.assertNotIn(banned, low, f"{banned!r} leaked into {text!r}")
+        low_reveal = _KEEPSAKE_LOG_LINE.lower()
+        for banned in BANNED_FLAVOR:
+            self.assertNotIn(banned, low_reveal, f"{banned!r} leaked into the keepsake reveal line")
+
+
+# --- v1.8 U-C: ambient idle-life (tick-driven) -------------------------------
+
+# The truly-hostile subset of ELAPSED_SOUP -- every value that _coerce_elapsed
+# collapses to 0 units (never a real credited gap).
+_HOSTILE_ELAPSED = [
+    -1, -10 ** 9, None, float("nan"), float("inf"), float("-inf"),
+    "x", {}, [], True, False,
+]
+
+
+class AmbientLifeIsAdditive(unittest.TestCase):
+    """v1.8 U-C: the ambient idle-life field is provably additive-only,
+    gap-only-credits, growth-neutral, and flavor-only -- mirrors
+    SoftTickIsDecayFree/SceneIsSafe."""
+
+    def test_ambient_always_known_or_none(self):
+        """AC-C-5: ambient after any tick over the elapsed soup is either
+        None or a member of tick.AMBIENT_MOMENTS."""
+        allowed = set(AMBIENT_MOMENTS) | {None}
+        state = default_state()
+        for elapsed in ELAPSED_SOUP:
+            out = tick(state, elapsed)
+            self.assertIn(out["ambient"], allowed, elapsed)
+        # Also across a chained sweep of ticks (presence keeps climbing).
+        state = default_state()
+        for elapsed in ELAPSED_SOUP * 3:
+            state = tick(state, elapsed)
+            self.assertIn(state["ambient"], allowed, elapsed)
+
+    def test_hostile_elapsed_sets_no_ambient(self):
+        """AC-C-6: a fresh pet + a hostile elapsed value -> the returned
+        ambient is None (gap-only-credits, red line 3)."""
+        fresh = default_state()
+        for elapsed in _HOSTILE_ELAPSED:
+            out = tick(fresh, elapsed)
+            self.assertIsNone(out["ambient"], elapsed)
+
+    def test_ambient_never_affects_growth(self):
+        """AC-C-7: two pets identical except one has ambient set grow
+        identically at every step (mirrors
+        SceneIsSafe.test_scene_never_affects_growth)."""
+        plain = default_state()
+        with_ambient = default_state() | {"ambient": AMBIENT_MOMENTS[0]}
+        for event in ([{"type": t} for t in E.ALL] * 5):
+            plain = transition(plain, event)
+            with_ambient = transition(with_ambient, event)
+            self.assertEqual(plain["bond"], with_ambient["bond"])
+            self.assertEqual(plain["stage"], with_ambient["stage"])
+            self.assertEqual(plain["milestones"], with_ambient["milestones"])
+            self.assertEqual(plain["sessions"], with_ambient["sessions"])
+
+    def test_ambient_line_is_flavor_only(self):
+        """AC-C-9: the checkin ambient line over every ambient id contains
+        no BANNED_FLAVOR token."""
+        for ambient_id in AMBIENT_MOMENTS:
+            text = checkin(default_state() | {"ambient": ambient_id}).lower()
+            for banned in BANNED_FLAVOR:
+                self.assertNotIn(banned, text, f"{banned!r} leaked into ambient {ambient_id!r}")
+
+
+# --- v1.8 U-D: goal witness (self-imposed intention, never scored) ----------
+
+_GOAL_SAMPLES = ("ship the parser refactor", "write the docs", "explore the new API")
+
+
+class GoalIsAWitnessNeverAScore(unittest.TestCase):
+    """v1.8 U-D: `goal` is an inert passenger -- provably growth-neutral,
+    never read by score_mood, inert under every transition, flavor-only,
+    no-count, and non-completion is ALWAYS invisible."""
+
+    def test_goal_never_affects_growth(self):
+        """AC-D-3: two pets identical except one has a goal set to
+        arbitrary text grow identically at every step."""
+        plain = default_state()
+        with_goal = default_state() | {"goal": _GOAL_SAMPLES[0]}
+        for event in ([{"type": t} for t in E.ALL] * 5):
+            plain = transition(plain, event)
+            with_goal = transition(with_goal, event)
+            self.assertEqual(plain["bond"], with_goal["bond"])
+            self.assertEqual(plain["stage"], with_goal["stage"])
+            self.assertEqual(plain["milestones"], with_goal["milestones"])
+            self.assertEqual(plain["sessions"], with_goal["sessions"])
+
+    def test_goal_not_read_by_score_mood(self):
+        """AC-D-4: score_mood is identical with/without a goal, for every
+        event in the hostile soup -- proves goal never threads the scorer
+        or the pinned early-return."""
+        plain = default_state()
+        with_goal = default_state() | {"goal": _GOAL_SAMPLES[0]}
+        for event in EVENT_SOUP:
+            self.assertEqual(score_mood(plain, event), score_mood(with_goal, event), event)
+
+    def test_goal_inert_under_transition(self):
+        """AC-D-5: a held goal is unchanged by every event in the hostile
+        soup -- only action.do("goal") ever mutates it."""
+        holding = default_state() | {"goal": _GOAL_SAMPLES[0]}
+        for event in EVENT_SOUP:
+            after = transition(holding, event)
+            self.assertEqual(after["goal"], _GOAL_SAMPLES[0], event)
+
+    def test_goal_phrases_are_flavor_only(self):
+        """AC-D-6: no fixed goal witness or celebration phrase in render
+        contains a BANNED_FLAVOR token."""
+        self.assertTrue(_GOAL_PHRASES)
+        for phrase in _GOAL_PHRASES:
+            low = phrase.lower()
+            for banned in BANNED_FLAVOR:
+                self.assertNotIn(banned, low, f"{banned!r} leaked into {phrase!r}")
+
+    def test_goal_witness_shows_no_number(self):
+        """AC-D-7: the goal witness line, for a held goal, contains no
+        digit character."""
+        for goal_text in _GOAL_SAMPLES:
+            text = goal_witness(default_state() | {"goal": goal_text})
+            self.assertFalse(any(ch.isdigit() for ch in text), text)
+
+    def test_goal_witness_never_shows_completion_status(self):
+        """AC-D-8: the goal witness line contains no token from
+        render.GOAL_STATUS_BANNED -- the load-bearing "non-completion is
+        invisible" gate."""
+        for goal_text in _GOAL_SAMPLES:
+            text = goal_witness(default_state() | {"goal": goal_text}).lower()
+            for banned in GOAL_STATUS_BANNED:
+                self.assertNotIn(banned, text, f"{banned!r} leaked into {text!r}")
+        # And the neutral not-holding-one line too.
+        none_text = goal_witness(default_state()).lower()
+        for banned in GOAL_STATUS_BANNED:
+            self.assertNotIn(banned, none_text, f"{banned!r} leaked into {none_text!r}")
 
 
 if __name__ == "__main__":

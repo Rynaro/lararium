@@ -301,6 +301,65 @@ class Render(unittest.TestCase):
         for bad in ({}, {"scene": 123}, {"scene": None, "bond": "x"}, None, 7, "garbage"):
             self.assertTrue(scene(bad))
 
+    # --- v1.8 U-A: expression widening ---------------------------------------
+    def test_every_adult_variant_has_a_glyph(self):
+        """AC-A-2: every persona composite.adult_variant can return maps to a
+        non-empty glyph in render._ADULT_VARIANTS (mirrors the _MOOD_ACCENT
+        completeness discipline)."""
+        from lararium.render import _ADULT_VARIANTS
+
+        for persona in composite._VARIANT_STANCE:
+            glyph = _ADULT_VARIANTS.get(persona)
+            self.assertTrue(glyph, f"persona {persona!r} has no glyph")
+            self.assertIsInstance(glyph, str)
+
+    def test_scene_lines_cover_every_stance(self):
+        """AC-A-5: render._SCENE_STANCE_LINE has an entry for every member of
+        composite.STANCES under every scene id in transition._SCENES."""
+        from lararium.render import _SCENE_STANCE_LINE
+
+        for scene_id in _SCENES.values():
+            for stance in composite.STANCES:
+                self.assertIn(
+                    stance, _SCENE_STANCE_LINE.get(scene_id, {}), (scene_id, stance)
+                )
+
+    def test_artisan_creature_glyph(self):
+        s = default_state() | {"stage": "adult", "milestones": 6, "sessions": 6}
+        self.assertEqual(creature_for(s), "🦢")
+
+    # --- v1.8 U-C: ambient idle-life -----------------------------------------
+    def test_ambient_line_shows_no_number(self):
+        """AC-C-10: render.checkin over every ambient id contains no digit."""
+        from lararium.tick import AMBIENT_MOMENTS
+
+        for ambient_id in AMBIENT_MOMENTS:
+            text = checkin(default_state() | {"ambient": ambient_id})
+            self.assertFalse(any(ch.isdigit() for ch in text), text)
+
+    def test_ambient_line_appears_when_set(self):
+        text = checkin(default_state() | {"ambient": "sunbeam_nap"})
+        self.assertIn("while it was quiet", text.lower())
+
+    def test_ambient_line_absent_when_unset(self):
+        text = checkin(default_state())
+        self.assertNotIn("while it was quiet", text.lower())
+
+    def test_ambient_line_suppressed_when_quiet(self):
+        """AC-C-11: LARARIUM_QUIET + a pet with ambient set -> the ambient
+        line is absent from render.checkin(state)."""
+        s = default_state() | {"ambient": "sunbeam_nap"}
+        os.environ["LARARIUM_QUIET"] = "1"
+        try:
+            self.assertNotIn("while it was quiet", checkin(s).lower())
+        finally:
+            del os.environ["LARARIUM_QUIET"]
+
+    def test_ambient_never_shown_on_statusline(self):
+        s = default_state() | {"ambient": "sunbeam_nap"}
+        line = statusline(s)
+        self.assertNotIn("while it was quiet", line.lower())
+
     def test_scene_flavor_reflects_stance(self):
         """The vignette body reflects the pure composite `stance` -- a
         newly-settling pet and a long-bonded adult read differently for the

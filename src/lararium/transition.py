@@ -203,6 +203,11 @@ _LOG_LINE = {
     E.SESSION_START: "settled in for a new session",
 }
 
+# v1.8 U-B: the ONE fixed reveal line appended whenever a new keepsake is
+# discovered -- never per-keepsake, never a count, always this exact phrase
+# (banned-vocab-swept in tests/test_invariants.py::KeepsakesAreForwardOnly).
+_KEEPSAKE_LOG_LINE = "found a little keepsake worth keeping"
+
 
 def _append_log(log, line: str) -> list:
     """Roll ``line`` onto ``log``, keeping at most LOG_CAP entries (oldest drop)."""
@@ -253,6 +258,24 @@ def transition(state: dict, event) -> dict:
     # their neutral default of None.
     new.setdefault("adult_form", None)
     new.setdefault("scene", None)
+
+    # v1.8 U-B: `keepsakes` backfills with the exact same discipline -- an
+    # older in-memory state that predates the discovery field simply gains
+    # it at its neutral, empty default.
+    new.setdefault("keepsakes", [])
+
+    # v1.8 U-C: `ambient` backfills with the exact same discipline -- but
+    # transition NEVER *sets* it, only backfills. `tick` owns the write,
+    # exactly as `tick` owns `presence`.
+    new.setdefault("ambient", None)
+
+    # v1.8 U-D: `goal` is an INERT PASSENGER -- backfilled here and NEVER
+    # read or written anywhere else in this function (or in tick.py /
+    # score_mood). Only the explicit `/lar.goal` verb (action.py) ever sets
+    # or clears it, via a direct state.json write that bypasses transition
+    # entirely. This is the strongest possible form of red lines 5 + 6: the
+    # pure engine is structurally incapable of coupling to a self-set goal.
+    new.setdefault("goal", None)
 
     if etype == E.SPEND:
         # The one place points can go down -- an explicit, user-chosen
@@ -331,6 +354,16 @@ def transition(state: dict, event) -> dict:
         new["log"] = _append_log(new.get("log"), _LOG_LINE[etype])
     if new["evolved"]:
         new["log"] = _append_log(new.get("log"), "grew a little")
+
+    # v1.8 U-B: forward-only keepsake discovery, well past the pinned
+    # early-return. `eligible_keepsakes` is itself monotonic (every gate
+    # reads a monotonic/forward-only field), so this union can only ever
+    # GROW the set -- never remove, never re-lock. One fixed, banned-vocab
+    # -swept reveal line marks the moment (never per-keepsake, never a count).
+    newly = composite.eligible_keepsakes(new) - set(new["keepsakes"])
+    if newly:
+        new["keepsakes"] = new["keepsakes"] + sorted(newly)
+        new["log"] = _append_log(new.get("log"), _KEEPSAKE_LOG_LINE)
 
     validate(new)                        # the result is always a safe pet
     return new
